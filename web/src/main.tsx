@@ -7,6 +7,7 @@ import './design/fleetdeck.css';
 import './mobile.css';
 import './design/glas.css';
 import './design/glas-menu.css';
+import './design/glas-overview.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router';

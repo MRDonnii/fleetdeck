@@ -15,17 +15,26 @@ import { AppUpdatesLine } from '../design/apps';
 import { briefText } from '../design/networkText';
 import { fixButton, shortWhy } from '../design/alertHelpText';
 import { useRunFix } from '../helper';
+import { GlassOverview } from '../design/GlassOverview';
+import { useSkin } from '../design/skin';
 
 type Week = { day: string; ok: number; failed: number }[];
 
 export function DashboardPage({ onAdd }: { onAdd?: () => void }) {
-  const { data: d } = useApi<Dashboard & { week?: Week }>(['dashboard'], '/api/dashboard', { refetchInterval: 15_000 });
+  const { data: d, isError } = useApi<Dashboard & { week?: Week }>(['dashboard'], '/api/dashboard', { refetchInterval: 15_000 });
   const { isAdmin } = useMe();
+  const { skin } = useSkin();
   if (!d) return <Loading />;
   const t = d.totals;
   const scores = d.machines.filter((m) => m.healthScore != null).map((m) => m.healthScore!);
   const health = scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : null;
   const attention = d.alerts.filter((a) => a.severity !== 'info' && !a.acknowledged);
+  if (skin === 'glas') {
+    return (
+      <GlassOverview d={d} attention={attention} health={health} live={!isError} onAdd={isAdmin ? onAdd : undefined} notice={<AppUpdatesLine />} activity={<Activity d={d} />}
+        below={<div className="po-below"><Attention alerts={attention} /><WeekChart week={d.week ?? []} /><Servers machines={d.machines} /><Platforms machines={d.machines} /></div>} />
+    );
+  }
   const withUpdates = d.machines.filter((m) => m.upgrades > 0).length;
   const servers = d.machines.filter((m) => kindOf(m) === 'unraid');
   const serverUpdates = servers.reduce((n, m) => n + m.upgrades, 0);

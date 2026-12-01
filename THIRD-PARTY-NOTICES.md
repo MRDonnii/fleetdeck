@@ -30,4 +30,5 @@ Pakkerne hentes af `dotnet restore` og `npm ci` og indgår i de byggede programm
 - React, React Router, Mantine, Tabler Icons, TanStack Query, @microsoft/signalr, xterm.js, Recharts, Day.js og
   qrcode-generator: MIT.
 - Skrifttypen Inter (@fontsource-variable/inter): SIL Open Font License 1.1.
+- Skrifttypen Instrument Serif, kursiv (@fontsource/instrument-serif): SIL Open Font License 1.1.
 - Den fulde liste med versioner står i `web/package-lock.json`. Licenserne følger med i `node_modules`.
