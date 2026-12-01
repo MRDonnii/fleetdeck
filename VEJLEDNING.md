@@ -511,7 +511,7 @@ fleetdeck/
   src/Fleetdeck.MacApp          Fleetdeck.app: menulinjen og installationsvinduet på Mac (Avalonia, osx-arm64/osx-x64)
   src/Fleetdeck.MacPack         byggeværktøj: .app-pakke, ad hoc-signatur, HFS+ og DMG i ren .NET (kører på Linux)
   tests/Fleetdeck.Tests         xUnit
-  web/                          React + TypeScript + Vite + Mantine (stilarterne Command og Aurora, lyst/mørkt)
+  web/                          React + TypeScript + Vite + Mantine (stilarterne Command, Aurora og Glas, lyst/mørkt)
   deploy/docker/                start.sh og dnsmasq.conf (netværksboot i samme container)
   deploy/unraid/fleetdeck.xml   Unraid-skabelon
   deploy/deploy.sh              lægger koden på sharen og bygger billedet (--provision: også Windows Opsætning, USB, PXE; --source-only: kun koden, til opdatering fra Fleetdeck)

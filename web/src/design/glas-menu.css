@@ -1,0 +1,266 @@
+/* Glas: den svævende sidemenu (GlassSidebar.tsx), topbjælken, menu i toppen, Kontrolrums fanebjælke, bundbjælken og "Mere" på telefonen.
+   Alt er bundet til html[data-skin='glas'] (menuens egne klasser findes kun i Glas), så Command og Aurora aldrig rammes. Farver kommer fra glas.css. */
+
+/* ---------- Plads til menuen ---------- */
+[data-skin='glas'] { --gl-gap: 12px; --gl-w: 300px; --gl-rail-w: 72px; --gl-strip: 50px; --gl-pad: 14px; --gl-left: calc(var(--gl-gap) + env(safe-area-inset-left)); --gl-now: var(--gl-w); }
+[data-skin='glas'] [data-glas-rail] { --gl-now: var(--gl-rail-w); }
+@media (min-width: 1600px) { [data-skin='glas'] { --gl-w: 316px; --gl-strip: 54px; } }
+@media (max-width: 1180px) { [data-skin='glas'] { --gl-w: 284px; --gl-strip: 46px; } .gl-go { display: none; } .gl .gl-brand strong { font-size: 13px; } }
+@media (max-width: 900px) { [data-skin='glas'] { --gl-now: var(--gl-rail-w); } }
+@media (min-width: 48em) {
+  [data-skin='glas'] [data-glas-side] .mantine-AppShell-main { padding-inline-start: calc(var(--gl-left) + var(--gl-now) + 22px) !important; transition: padding-inline-start .36s var(--gl-ease-out); }
+  [data-skin='glas'] [data-glas-side] .mantine-AppShell-header { inset-inline-start: calc(var(--gl-left) + var(--gl-now) + 4px); transition: inset-inline-start .36s var(--gl-ease-out); --gl-head-x: calc(var(--gl-left) + var(--gl-now) + 4px); }
+}
+
+/* ---------- Topbjælken: maler det samme stykke baggrund, som ligger bag den, og indholdet toner ud under den ---------- */
+[data-skin='glas'] .mantine-AppShell-header { border: 0; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+[data-skin='glas'] .mantine-AppShell-header::before { content: ""; position: absolute; inset: 0 0 -10px; z-index: -1; background: var(--gl-backdrop), var(--mantine-color-body); background-size: 100vw 100vh; background-position: calc(-1 * var(--gl-head-x, 0px)) 0; pointer-events: none;
+  -webkit-mask: linear-gradient(#000 78%, transparent); mask: linear-gradient(#000 78%, transparent); }
+[data-skin='glas'] .gl-crumb { min-width: 0; display: flex; align-items: center; gap: 6px; color: var(--mantine-color-dimmed); font-size: 13px; white-space: nowrap; overflow: hidden; }
+[data-skin='glas'] .gl-crumb svg { flex: none; }
+[data-skin='glas'] .gl-crumb strong { color: var(--mantine-color-bright); font-weight: 650; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 1140px) { [data-skin='glas'] .gl-crumb > :not(strong) { display: none; } }
+@media (min-width: 48em) {
+  /* Konto og udseende står i menuen, så de ikke skal stå to gange. */
+  [data-skin='glas'] [data-glas-side] .mantine-AppShell-header :is(.fd-avatar, [aria-label='Udseende']) { display: none; }
+}
+[data-skin='glas'] .mantine-AppShell-header .fd-search { height: 44px; border-radius: 22px; }
+
+/* ---------- Panelet ---------- */
+.gl { position: fixed; z-index: 110; left: var(--gl-left); top: calc(var(--gl-gap) + env(safe-area-inset-top)); bottom: calc(var(--gl-gap) + env(safe-area-inset-bottom));
+  width: var(--gl-w); color: #fff; font-family: inherit; transition: width .36s var(--gl-ease-out); }
+.gl[data-rail] { width: var(--gl-rail-w); }
+.gl-glass { position: absolute; inset: 0; border-radius: 36px; background: var(--gl-panel); border: 1px solid var(--gl-panel-edge); box-shadow: var(--gl-panel-shadow), inset 0 1px 0 rgb(255 255 255 / 28%), inset 0 0 0 1px rgb(255 255 255 / 5%); pointer-events: none; }
+/* Kun når menuen ligger oven på siden, er der noget bag den at sløre. Ellers spares sløringen (vægskærmen ruller roligere). */
+.gl[data-peek] .gl-glass { -webkit-backdrop-filter: blur(22px) saturate(1.3); backdrop-filter: blur(22px) saturate(1.3); }
+.gl-col { position: absolute; inset: 0 calc(var(--gl-strip) + 5px) 0 0; display: flex; flex-direction: column; min-width: 0; transition: right .36s var(--gl-ease-out); }
+.gl[data-rail] .gl-col { right: 0; }
+.gl-label { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 1; transition: opacity .22s ease .1s; }
+.gl[data-rail] .gl-label { opacity: 0; transition-delay: 0s; transition-duration: .12s; }
+.gl-ico { flex: 0 0 44px; height: 44px; display: grid; place-items: center; }
+.gl :is(a, button) { -webkit-tap-highlight-color: transparent; }
+.gl :is(a, button):focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.gl button { font-family: inherit; cursor: pointer; }
+.gl-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.gl-round { width: 44px; height: 44px; flex: 0 0 44px; display: grid; place-items: center; padding: 0; border: 1px solid var(--gl-pill-edge); border-radius: 50%; background: var(--gl-pill); color: #fff; box-shadow: inset 0 1px 0 rgb(255 255 255 / 16%);
+  transition: background .16s ease; }
+.gl-round:hover { background: var(--gl-pill-hover); }
+
+/* ---------- Skinnen i kanten ---------- */
+.gl-strip { position: absolute; z-index: 1; top: 6px; right: 6px; bottom: 6px; width: var(--gl-strip); border-radius: 30px; background: linear-gradient(90deg, var(--gl-white) 18%, #566074 62%, #4a5365 84%, #343b4a); box-shadow: inset -1px 0 0 rgb(0 0 0 / 28%), inset 0 1px 0 rgb(255 255 255 / 22%), inset 0 -1px 0 rgb(0 0 0 / 30%); color: var(--gl-ink); overflow: hidden;
+  display: flex; flex-direction: column; align-items: center; justify-content: space-between; padding: 8px 0 20px; transition: opacity .2s ease .1s, transform .36s var(--gl-ease-out); }
+.gl[data-rail] .gl-strip { opacity: 0; visibility: hidden; transform: scaleX(.2); transform-origin: right; transition: opacity .1s ease, transform .36s var(--gl-ease-out), visibility 0s .2s; }
+.gl-quick { width: min(44px, 100% - 4px); height: auto; aspect-ratio: 1; flex: none; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: radial-gradient(circle at 34% 24%, #86b1ff, var(--gl-accent-a) 34%, var(--gl-accent-b) 82%); color: #fff; box-shadow: 0 8px 16px -6px var(--gl-accent-glow), inset 0 1px 0 rgb(255 255 255 / 30%); transition: filter .16s ease; }
+.gl-quick:hover { filter: brightness(1.1); }
+.gl .gl-quick:focus-visible { outline-color: var(--gl-ink); }
+.gl-quick[data-busy] svg { animation: gl-turn .6s var(--gl-ease-out) 1; }
+@keyframes gl-turn { to { transform: rotate(360deg); } }
+.gl-section { writing-mode: vertical-rl; transform: rotate(180deg); max-height: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--gl-ink-soft); font-size: 11px; font-weight: 700; letter-spacing: .2em; text-transform: uppercase; animation: gl-in .4s var(--gl-ease-out); }
+@keyframes gl-in { from { opacity: 0; translate: 0 8px; } }
+
+/* ---------- Top: mærke og søg ---------- */
+.gl-brand { display: flex; align-items: center; gap: 4px; padding: 14px 8px 10px var(--gl-pad); }
+.gl-brand-link { flex: 1 1 auto; min-width: 0; min-height: 44px; display: flex; align-items: center; gap: 10px; color: #fff; text-decoration: none; border-radius: 22px; }
+.gl-logo { width: 44px; height: 44px; flex: 0 0 44px; border-radius: 50%; border: 1px solid rgb(255 255 255 / 34%); background: radial-gradient(circle at 32% 24%, rgb(255 255 255 / 55%), rgb(255 255 255 / 10%) 62%); color: #fff; box-shadow: inset 0 1px 0 rgb(255 255 255 / 40%), 0 6px 14px -6px rgb(0 0 0 / 45%); display: grid; place-items: center; }
+.gl-brand strong, .gl-brand small { display: block; overflow: hidden; text-overflow: ellipsis; }
+.gl-brand strong { font-size: 14px; font-weight: 700; line-height: 1.25; letter-spacing: -.01em; }
+.gl-brand small { color: var(--gl-soft); font-size: 11.5px; line-height: 1.35; }
+.gl[data-rail] .gl-brand { flex-direction: column; align-items: flex-start; padding-right: 0; padding-bottom: 8px; gap: 8px; }
+.gl[data-rail] .gl-brand-link { flex: none; width: 44px; overflow: hidden; }
+.gl-toggle { animation: gl-fade .3s ease; }
+@keyframes gl-fade { from { opacity: 0; } }
+.gl-search { padding: 0 12px 0 var(--gl-pad); }
+.gl-search button { width: 100%; height: 44px; display: flex; align-items: center; gap: 2px; padding: 0 10px 0 0; border: 1px solid var(--gl-pill-edge); border-radius: 22px; background: rgb(255 255 255 / 9%); color: var(--gl-soft); font-size: 13.5px; text-align: left; overflow: hidden; box-shadow: inset 0 1px 3px rgb(0 0 0 / 18%); transition: background .16s ease; }
+.gl-search button:hover { background: var(--gl-pill-hover); color: #fff; }
+.gl-search .gl-ico { flex-basis: 42px; }
+.gl-search kbd { flex: none; margin: 0; padding: 2px 7px; border: 0; border-radius: 8px; background: rgb(0 0 0 / 20%); color: #fff; font: 600 10.5px/1.5 var(--mantine-font-family); }
+.gl[data-rail] .gl-search { padding-right: var(--gl-pad); }
+.gl[data-rail] .gl-search button { padding: 0; }
+.gl[data-rail] .gl-search kbd { display: none; }
+
+/* ---------- Punkterne ---------- */
+.gl-scroll { position: relative; flex: 1 1 auto; min-height: 0; margin-right: -1px; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none;
+  -webkit-mask: linear-gradient(transparent, #000 12px, #000 calc(100% - 12px), transparent); mask: linear-gradient(transparent, #000 12px, #000 calc(100% - 12px), transparent); }
+.gl-scroll::-webkit-scrollbar { display: none; }
+.gl-item, .gl-head { scroll-margin: 34px; }
+.gl-list { position: relative; display: flex; flex-direction: column; gap: 5px; padding: 26px 0 26px var(--gl-pad); }
+.gl-item { position: relative; z-index: 1; flex: none; width: calc(100% - 12px); height: 44px; display: flex; align-items: center; padding-right: 10px; border: 1px solid transparent; border-radius: 22px; color: rgb(255 255 255 / 94%); font-size: 14px; font-weight: 500; text-decoration: none; overflow: hidden;
+  scale: var(--gl-m, 1); transition: color .16s ease .04s, background .16s ease, border-color .16s ease, scale .14s ease-out, width .36s var(--gl-ease-out); }
+.gl-item .gl-ico { margin-left: -1px; flex-basis: 43px; }
+.gl-item:not([data-plain]), .gl[data-rail] .gl-item { background: var(--gl-pill); border-color: var(--gl-pill-edge); box-shadow: inset 0 1px 0 rgb(255 255 255 / 13%); }
+.gl-item:hover { background: var(--gl-pill-hover); color: #fff; }
+.gl .gl-item[data-active] { background: transparent; border-color: transparent; box-shadow: none; color: var(--gl-ink); font-weight: 650; transition: color .18s ease .14s, scale .14s ease-out, width .36s var(--gl-ease-out); }
+.gl .gl-item[data-active] .gl-ico { color: var(--gl-active-ico); }
+.gl[data-rail] .gl-item { width: 44px; padding: 0; overflow: visible; }
+.gl .gl-item:focus-visible { outline-offset: -3px; }
+.gl .gl-item[data-active]:focus-visible { outline-color: var(--gl-active-ico); }
+.gl[data-rail] .gl-item .gl-label { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
+.gl-badge { flex: none; min-width: 20px; height: 20px; padding: 0 6px; display: grid; place-items: center; border-radius: 10px; background: var(--gl-amber); color: #2b1600; font-size: 11.5px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.gl[data-rail] .gl-item .gl-badge { position: absolute; top: -2px; right: -3px; min-width: 14px; width: 14px; height: 14px; padding: 0; border: 2px solid var(--gl-badge-ring); font-size: 0; }
+
+.gl-group { display: flex; flex-direction: column; }
+.gl-head { position: relative; z-index: 1; width: calc(100% - 12px); height: 44px; display: flex; align-items: center; padding: 0 12px 0 0; border: 1px solid var(--gl-pill-edge); border-radius: 22px; background: var(--gl-pill); box-shadow: inset 0 1px 0 rgb(255 255 255 / 13%); color: rgb(255 255 255 / 94%); font: 500 14px/1.2 var(--mantine-font-family); text-align: left; transition: height .3s var(--gl-ease-out), color .16s, background .16s; }
+.gl-head .gl-ico { margin-left: -1px; flex: 0 0 43px; }
+.gl-group:not([data-closed]) .gl-head { margin-bottom: 4px; }
+.gl:not([data-rail]) .gl-fold .gl-label { padding-left: 2px; }
+.gl-head > span:first-of-type { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gl-head svg { flex: none; transition: rotate .3s var(--gl-ease-out); }
+.gl-group[data-closed] .gl-head svg { rotate: -90deg; }
+.gl-head:hover { color: #fff; background: var(--gl-pill-hover); }
+.gl .gl-head[data-active] { background: transparent; border-color: transparent; box-shadow: none; color: var(--gl-ink); font-weight: 650; }
+.gl .gl-head[data-active] .gl-ico { color: var(--gl-active-ico); }
+.gl .gl-head[data-active]:focus-visible { outline-color: var(--gl-active-ico); outline-offset: -3px; }
+.gl[data-rail] .gl-head { height: 17px; margin: 0; padding: 0; border-color: transparent; background: none; box-shadow: none; cursor: default; }
+.gl[data-rail] .gl-head > * { opacity: 0; }
+.gl-head::after { content: ""; position: absolute; left: 10px; top: 50%; width: 24px; height: 2px; border-radius: 1px; background: rgb(255 255 255 / 26%); opacity: 0; transition: opacity .2s; }
+.gl[data-rail] .gl-head::after { opacity: 1; }
+.gl-fold { display: grid; grid-template-rows: 1fr; transition: grid-template-rows .3s var(--gl-ease-out); }
+.gl-fold > div { min-height: 0; display: flex; flex-direction: column; gap: 3px; overflow: hidden; }
+.gl[data-rail] .gl-fold > div { gap: 5px; overflow: visible; }
+.gl-group[data-closed] .gl-fold { grid-template-rows: 0fr; }
+.gl-group[data-closed] .gl-fold > div { visibility: hidden; transition: visibility 0s .3s; }
+
+/* ---------- Den grå form: pille til venstre, hule hjørner ind i skinnen ---------- */
+.gl-anchor { position: absolute; top: 0; left: var(--gl-pad); right: 0; height: 0; }
+.gl-shape { position: absolute; left: 0; right: 0; border-radius: 22px 0 0 22px; background: var(--gl-white); scale: var(--gl-m, 1); filter: drop-shadow(0 5px 6px rgb(0 0 0 / 38%)); transition: scale .14s ease-out, right .36s var(--gl-ease-out), border-radius .3s ease; }
+/* Lys foroven og skygge forneden, så formen ser hvælvet ud. Toner ud mod skinnen, så overgangen er glat. */
+.gl-shape > b { position: absolute; inset: 0; border-radius: inherit; background: var(--gl-gloss3d); box-shadow: var(--gl-bevel); -webkit-mask-image: linear-gradient(90deg, #000 34%, rgb(0 0 0 / 55%) 62%, transparent 88%); mask-image: linear-gradient(90deg, #000 34%, rgb(0 0 0 / 55%) 62%, transparent 88%); }
+.gl[data-rail] .gl-shape > b { -webkit-mask-image: none; mask-image: none; }
+.gl-shape[hidden] { display: none; }
+/* Kanten i bevægelsens retning løber lidt forrest, den anden kommer fjedrende efter. */
+.gl-shape[data-move="down"] { transition: bottom .36s var(--gl-spring), top .44s var(--gl-spring), scale .14s ease-out, right .36s var(--gl-ease-out), border-radius .3s ease; }
+.gl-shape[data-move="up"] { transition: top .36s var(--gl-spring), bottom .44s var(--gl-spring), scale .14s ease-out, right .36s var(--gl-ease-out), border-radius .3s ease; }
+.gl-shape::before, .gl-shape::after { content: ""; position: absolute; right: 0; width: 44px; height: 44px; background: var(--gl-white); pointer-events: none; transition: opacity .12s ease .2s; }
+.gl-shape::before { bottom: calc(100% - .5px); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 44' preserveAspectRatio='none'%3E%3Cpath d='M44 0C43 25 30 43 0 44H44Z'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 44' preserveAspectRatio='none'%3E%3Cpath d='M44 0C43 25 30 43 0 44H44Z'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat; }
+.gl-shape::after { top: calc(100% - .5px); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 44' preserveAspectRatio='none'%3E%3Cpath d='M44 44C43 19 30 1 0 0H44Z'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 44' preserveAspectRatio='none'%3E%3Cpath d='M44 44C43 19 30 1 0 0H44Z'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat; }
+.gl-shape > i { position: absolute; left: -10px; top: 50%; width: 5px; height: 5px; margin-top: -2.5px; border-radius: 50%; background: #fff; opacity: 0; transition: opacity .2s; }
+.gl[data-rail] .gl-shape { right: calc(100% - 44px); border-radius: 22px; }
+.gl[data-rail] .gl-shape::before, .gl[data-rail] .gl-shape::after { opacity: 0; transition-delay: 0s; transition-duration: .05s; }
+.gl[data-rail] .gl-shape > i { opacity: 1; }
+
+/* ---------- Bund: anlægget og brugeren ---------- */
+.gl-bottom { flex: none; padding: 6px 10px 12px 10px; }
+.gl-status { display: flex; align-items: center; gap: 10px; min-height: 60px; padding: 7px 8px 7px 7px; border: 1px solid var(--gl-pill-edge); border-radius: 24px; background: rgb(255 255 255 / 9%); color: #fff; text-decoration: none; box-shadow: inset 0 1px 0 rgb(255 255 255 / 12%); overflow: hidden; transition: background .16s; }
+.gl-status:hover { background: var(--gl-pill-hover); }
+.gl-status strong, .gl-status small, .gl-account strong, .gl-account small { display: block; overflow: hidden; text-overflow: ellipsis; line-height: 1.35; }
+.gl-status strong, .gl-account strong { font-size: 13.5px; font-weight: 650; }
+.gl-status small, .gl-account small { color: var(--gl-soft); font-size: 12px; }
+.gl-status small i { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--gl-tone); }
+.gl-status { --gl-tone: #4ade80; }
+.gl-status[data-tone="warn"] { --gl-tone: #fbbf24; }
+.gl-status[data-tone="bad"] { --gl-tone: #ff7d7d; border-color: rgb(255 125 125 / 60%); background: rgb(220 38 38 / 26%); }
+.gl-status[data-tone="info"] { --gl-tone: var(--gl-amber); }
+.gl-status[data-tone="bad"] small { color: #fff; }
+.gl-go { flex: 0 0 30px; height: 30px; display: grid; place-items: center; border-radius: 50%; background: rgb(255 255 255 / 12%); color: #fff; }
+.gl-status[data-tone="info"] .gl-go { background: var(--gl-amber); color: #2b1600; }
+.gl-status[data-tone="bad"] .gl-go { background: #fff; color: #a11212; }
+.gl-ring { position: relative; flex: 0 0 44px; width: 44px; height: 44px; display: grid; place-items: center; }
+.gl-ring svg { position: absolute; inset: 0; }
+.gl-ring circle { fill: none; stroke-width: 4; }
+.gl-ring .track { stroke: rgb(255 255 255 / 20%); }
+.gl-ring .value { stroke: var(--gl-tone); stroke-linecap: round; transition: stroke-dasharray .4s var(--gl-ease-out); }
+.gl-ring b { position: relative; font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.gl[data-rail] .gl-status { padding: 3px; min-height: 52px; border-radius: 26px; gap: 0; }
+.gl[data-rail] .gl-status .gl-go, .gl[data-rail] .gl-status .gl-label { display: none; }
+.gl[data-rail] .gl-status[data-tone="info"]::after, .gl[data-rail] .gl-status[data-tone="warn"]::after { content: ""; position: absolute; width: 12px; height: 12px; margin: -36px 0 0 36px; border: 2px solid var(--gl-badge-ring); border-radius: 50%; background: var(--gl-tone); }
+.gl-user { display: flex; align-items: center; gap: 4px; margin-top: 8px; padding: 8px 0 0 4px; border-top: 1px solid rgb(255 255 255 / 14%); }
+.gl-account { width: 100%; min-width: 0; min-height: 48px; display: flex; align-items: center; gap: 10px; padding: 2px 6px 2px 2px; border: 0; border-radius: 24px; background: transparent; color: #fff; text-align: left; transition: background .16s; }
+.gl-account:hover { background: var(--gl-pill); }
+.gl-avatar { position: relative; flex: 0 0 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; background: linear-gradient(150deg, #ffd9b8, #f59e62); color: #3a1a05; font-size: 14px; font-weight: 700; box-shadow: inset 0 1px 0 rgb(255 255 255 / 55%); }
+.gl-avatar i { position: absolute; right: 0; bottom: 0; width: 13px; height: 13px; border: 2px solid var(--gl-badge-ring); border-radius: 50%; background: #fbbf24; }
+.gl-avatar i[data-online] { background: #34d399; }
+.gl[data-rail] .gl-user { flex-direction: column-reverse; padding-left: 0; }
+.gl[data-rail] .gl-account { width: 48px; padding: 2px; }
+.gl[data-rail] .gl-account .gl-label { display: none; }
+
+/* ---------- Navn ved siden af den smalle bjælke ---------- */
+.gl-tip { position: absolute; left: calc(100% + 12px); translate: 0 -50%; padding: 7px 13px; border-radius: 14px; background: var(--gl-white); color: var(--gl-ink); font-size: 13px; font-weight: 600; white-space: nowrap; box-shadow: 0 10px 26px -8px rgb(0 0 0 / 45%); pointer-events: none; animation: gl-tip .16s ease-out; }
+@keyframes gl-tip { from { opacity: 0; transform: translateX(-6px); } }
+
+/* Lave skærme: lidt mindre luft, så listen får pladsen. */
+@media (max-height: 760px) { .gl-brand { padding-top: 10px; padding-bottom: 6px; } .gl-list { padding-block: 24px 14px; } .gl-user { margin-top: 5px; padding-top: 5px; } .gl-bottom { padding-bottom: 8px; } .gl-status { min-height: 54px; padding-block: 4px; } }
+@media (max-height: 480px) { .gl-search, .gl-status { display: none; } }
+
+
+/* Fleetdecks egne tal i menuen */
+.gl-badge[data-red] { background: #d92d2d; color: #fff; }
+.gl-badge[data-quiet] { background: rgb(255 255 255 / 17%); color: #fff; }
+.gl-label + .gl-badge + .gl-badge { margin-left: 5px; }
+.gl-head .gl-badge { margin-right: 8px; }
+.gl[data-rail] .gl-item .gl-badge[data-red] { min-width: 18px; width: auto; height: 18px; padding: 0 3px; top: -4px; right: -5px; font-size: 10px; }
+.gl-go { margin-left: auto; }
+.gl-logo svg rect { fill: transparent; }
+.gl-user > .gl-account { flex: 1 1 auto; }
+.gl-user > .gl-look { margin-left: auto; }
+.gl[data-rail] .gl-user > .gl-look { margin: 0 2px; }
+.gl[data-rail] .gl-user > .gl-account { flex: none; }
+.gl .gl-account[aria-expanded='true'], .gl .gl-round[aria-expanded='true']:not(.gl-toggle) { background: var(--gl-pill-hover); }
+/* Nogle af navnene er lange */
+.gl-head > span:first-of-type { padding-right: 4px; }
+
+/* ---------- Menu i toppen: en blå glasbjælke ---------- */
+@media (min-width: 48em) {
+  [data-skin='glas'] .fd-shell:not([data-glas-side], .fd-family) .mantine-AppShell-header { padding: 8px 12px 0; }
+  [data-skin='glas'] .fd-shell:not([data-glas-side], .fd-family) .mantine-AppShell-header > .mantine-Group-root { height: 56px; border-radius: 28px; border: 1px solid var(--gl-panel-edge); background: var(--gl-bar); box-shadow: var(--gl-panel-shadow), inset 0 1px 0 rgb(255 255 255 / 26%); color: #fff; padding-inline: 12px;
+    --mantine-color-dimmed: var(--gl-soft); --mantine-color-text: #fff; --fd-card: var(--gl-pill); --fd-border: var(--gl-pill-edge); --mantine-color-default: var(--gl-pill); --mantine-color-default-hover: var(--gl-pill-hover); --mantine-color-default-color: #fff; --mantine-color-default-border: var(--gl-pill-edge); --gl-link: #fff; --mantine-color-gray-light-hover: var(--gl-pill); }
+  [data-skin='glas'] .fd-shell:not([data-glas-side], .fd-family) .mantine-AppShell-main { padding-top: calc(60px + 26px); }
+  [data-skin='glas'] .fd-shell:not([data-glas-side], .fd-family) .mantine-AppShell-header .fd-search { background: rgb(255 255 255 / 9%); color: var(--gl-soft); height: 40px; }
+  [data-skin='glas'] .fd-shell:not([data-glas-side], .fd-family) .fd-search .mantine-Kbd-root { background: rgb(255 255 255 / 15%); border: 0; color: #fff; }
+  [data-skin='glas'] .fd-shell:not([data-glas-side], .fd-family) .mantine-AppShell-header :is(.mantine-Button-root:not(.fd-top), .mantine-ActionIcon-root) { height: 40px; }
+  [data-skin='glas'] .fd-shell:not([data-glas-side], .fd-family) .mantine-AppShell-header :is(.mantine-ActionIcon-root, .mantine-Avatar-root) { width: 40px; min-width: 40px; height: 40px; --avatar-size: 40px; }
+  [data-skin='glas'] .fd-shell:not([data-glas-side], .fd-family) .fd-activity { height: 40px; flex: none; background: var(--gl-pill); color: #fff; white-space: nowrap; }
+  [data-skin='glas'] .fd-shell:not([data-glas-side], .fd-family) .mantine-AppShell-header > .mantine-Group-root > * { flex-shrink: 0; }
+  [data-skin='glas'] .fd-shell:not([data-glas-side], .fd-family) .mantine-AppShell-header :focus-visible { outline-color: #fff; }
+}
+[data-skin='glas'] .fd-top .mantine-Badge-root { flex: none; min-width: 18px; padding-inline: 4px; }
+[data-skin='glas'] .fd-top .mantine-Button-label, [data-skin='glas'] .fd-top .mantine-Badge-label { overflow: visible; }
+@media (max-width: 100em) { [data-skin='glas'] .fd-top .fd-top-chev { display: none; } [data-skin='glas'] .fd-top.fd-top { padding-inline: 10px; } [data-skin='glas'] .fd-shell:not([data-glas-side]) .fd-search[data-variant='compact'] { width: 176px !important; } [data-skin='glas'] .fd-search .mantine-Kbd-root { white-space: nowrap; } [data-skin='glas'] .fd-shell:not([data-glas-side], .fd-family) .fd-activity span { display: none; } }
+[data-skin='glas'] .fd-top.fd-top { color: rgb(255 255 255 / 94%) !important; border-radius: 22px; height: 40px; }
+[data-skin='glas'] .fd-top.fd-top:hover { background: var(--gl-pill-hover) !important; }
+[data-skin='glas'] .fd-top.fd-top[data-active] { color: #fff !important; background: var(--gl-gloss3d), var(--gl-white) !important; box-shadow: 0 4px 10px -3px rgb(0 0 0 / 45%), var(--gl-bevel); }
+
+/* ---------- Kontrolrum (indlejret uden sidemenu): fanebjælken ---------- */
+[data-skin='glas'] .ws-embed-nav { padding: 5px; border: 1px solid var(--gl-panel-edge); border-radius: 26px; background: var(--gl-bar); box-shadow: inset 0 1px 0 rgb(255 255 255 / 22%); }
+[data-skin='glas'] .ws-embed-nav .mantine-ScrollArea-viewport { border-radius: 22px; }
+[data-skin='glas'] .ws-embed-nav :is(.mantine-Button-root, .mantine-ActionIcon-root) { --button-color: rgb(255 255 255 / 94%); --ai-color: #fff; --button-hover: var(--gl-pill-hover); --ai-hover: var(--gl-pill-hover); height: 44px; min-height: 44px; color: rgb(255 255 255 / 94%); border-radius: 22px; }
+[data-skin='glas'] .ws-embed-nav .mantine-ActionIcon-root { width: 44px; }
+[data-skin='glas'] .ws-embed-nav .mantine-Button-root[data-variant='default'] { background: rgb(255 255 255 / 9%); border-color: var(--gl-pill-edge); }
+[data-skin='glas'] .ws-embed-nav .mantine-Button-root[data-active] { background: var(--gl-gloss3d), var(--gl-white); box-shadow: 0 4px 10px -3px rgb(0 0 0 / 45%), var(--gl-bevel); color: #fff; }
+[data-skin='glas'] .ws-embed-nav .mantine-Button-root[data-active] svg { color: var(--gl-active-ico); }
+[data-skin='glas'] .ws-embed-nav :focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
+[data-skin='glas'] .fd-embed-sep { background: rgb(255 255 255 / 26%); }
+
+/* ---------- Telefon: bundbjælke og "Mere" ---------- */
+@media (max-width: 48em) {
+  [data-skin='glas'] .fd-tabbar { left: max(10px, env(safe-area-inset-left)); right: max(10px, env(safe-area-inset-right)); bottom: calc(8px + env(safe-area-inset-bottom)); padding: 6px; border: 1px solid var(--gl-panel-edge); border-radius: 30px; background: var(--gl-bar);
+    box-shadow: var(--gl-panel-shadow), inset 0 1px 0 rgb(255 255 255 / 26%); -webkit-backdrop-filter: blur(18px) saturate(1.3); backdrop-filter: blur(18px) saturate(1.3); }
+  [data-skin='glas'] .fd-tabbar :is(a, button) { min-width: 0; min-height: 48px; justify-content: center; padding: 4px 0; border-radius: 24px; color: rgb(255 255 255 / 92%); font-size: clamp(9.5px, 2.75vw, 11px); line-height: 1.25; transition: background .2s ease; }
+  [data-skin='glas'] .fd-tabbar [data-active] { background: var(--gl-gloss3d), var(--gl-white); box-shadow: 0 4px 10px -3px rgb(0 0 0 / 45%), var(--gl-bevel); color: var(--gl-ink); font-weight: 650; }
+  [data-skin='glas'] .fd-tabbar [data-active] svg { color: var(--gl-active-ico); }
+  /* mens Mere er åben, er kun den hævet */
+  [data-skin='glas'] .fd-tabbar:has(button[data-active]) a[data-active] { background: none; box-shadow: none; }
+  [data-skin='glas'] .fd-tabbar b { background: var(--gl-amber); color: #2b1600; }
+  [data-skin='glas'] .fd-tabbar b[data-red] { background: #d92d2d; color: #fff; }
+  [data-skin='glas'] .fd-tabbar :focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
+  [data-skin='glas'] .fd-shell .mantine-AppShell-main { padding-bottom: calc(96px + env(safe-area-inset-bottom)) !important; }
+
+  [data-skin='glas'] .fd-navbar.mantine-AppShell-navbar { border: 0; background: var(--gl-sheet); -webkit-backdrop-filter: blur(22px); backdrop-filter: blur(22px); color: #fff; padding: 14px 12px calc(84px + env(safe-area-inset-bottom)) !important; --mantine-color-dimmed: var(--gl-soft); }
+  [data-skin='glas'] .fd-navbar .fd-nav-foot { border-color: rgb(255 255 255 / 16%); }
+}
+.gl-m, .gl-m-group, .gl-m-sub { display: flex; flex-direction: column; gap: 6px; }
+.gl-m-sub { padding-left: 18px; }
+.gl-m-item { width: 100%; min-height: 48px; display: flex; align-items: center; gap: 12px; padding: 0 16px; border: 1px solid var(--gl-pill-edge); border-radius: 24px; background: var(--gl-pill); color: #fff; font: 500 16px/1.2 var(--mantine-font-family); text-align: left; text-decoration: none; box-shadow: inset 0 1px 0 rgb(255 255 255 / 13%); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.gl-m-item > span:not(.gl-badge) { flex: 1; min-width: 0; }
+.gl-m-item svg { flex: none; }
+.gl-m-item[data-sub] { background: rgb(255 255 255 / 6%); border-color: transparent; box-shadow: none; }
+.gl-m-item[data-active] { background: var(--gl-gloss3d), var(--gl-white); border-color: transparent; box-shadow: 0 5px 12px -4px rgb(0 0 0 / 45%), var(--gl-bevel); font-weight: 650; }
+.gl-m-item[data-active] > svg:first-child { color: var(--gl-active-ico); }
+.gl-m-item:focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
+.gl-m-chev { transition: rotate .2s; }
+.gl-m-item[aria-expanded='false'] .gl-m-chev { rotate: -90deg; }
+
+/* ---------- Ro og læsbarhed ---------- */
+@media (prefers-reduced-motion: reduce) { .gl, .gl *, .gl *::before, .gl *::after, .gl-m-chev, [data-skin='glas'] [data-glas-side] :is(.mantine-AppShell-header, .mantine-AppShell-main) { transition: none !important; animation: none !important; } }
+@media (prefers-reduced-transparency: reduce) { [data-skin='glas'] :is(.gl-glass, .fd-tabbar, .fd-navbar) { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; } }
+@media (forced-colors: active) { .gl-item[data-active], .gl-m-item[data-active] { outline: 2px solid Highlight; outline-offset: -2px; } }
+@media print { .gl, [data-skin='glas'] body::before { display: none; } }

@@ -318,7 +318,7 @@ function LookPanel() {
         <div><Text size="sm" fw={500} mb={4}>Menu</Text>
           <SegmentedControl value={nav} onChange={(v) => setNav(v as typeof nav)} data={[{ value: 'side', label: 'I siden' }, { value: 'top', label: 'I toppen' }]} /></div>
         <div><Text size="sm" fw={500} mb={4}>Stil</Text>
-          <SegmentedControl value={skin} onChange={(v) => setSkin(v as typeof skin)} data={[{ value: 'command', label: 'Command' }, { value: 'aurora', label: 'Aurora' }]} /></div>
+          <SegmentedControl value={skin} onChange={(v) => setSkin(v as typeof skin)} data={[{ value: 'command', label: 'Command' }, { value: 'aurora', label: 'Aurora' }, { value: 'glas', label: 'Glas' }]} /></div>
         <div><Text size="sm" fw={500} mb={4}>Tema</Text>
           <SegmentedControl value={colorScheme} onChange={(v) => setColorScheme(v as typeof colorScheme)}
             data={[{ value: 'light', label: 'Lyst' }, { value: 'dark', label: 'Mørkt' }, { value: 'auto', label: 'Som systemet' }]} /></div>

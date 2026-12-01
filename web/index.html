@@ -9,6 +9,17 @@
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="icon" href="icon.svg" type="image/svg+xml" />
     <title>Fleetdeck</title>
+    <script>
+      // Stilarten og temaet før første billede (kun Glas), så siden ikke blinker hvidt
+      try {
+        if (localStorage.getItem('fd-skin') === 'glas') {
+          let t = localStorage.getItem('mantine-color-scheme-value');
+          if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+          document.documentElement.setAttribute('data-skin', 'glas');
+          document.documentElement.setAttribute('data-mantine-color-scheme', t);
+        }
+      } catch (e) { /* uden adgang til lageret: standardudseendet */ }
+    </script>
   </head>
   <body>
     <div id="root"></div>

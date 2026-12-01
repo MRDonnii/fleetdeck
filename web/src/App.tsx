@@ -5,10 +5,10 @@ import {
 import { useDisclosure, useHotkeys, useMediaQuery } from '@mantine/hooks';
 import { Spotlight, spotlight, type SpotlightActionData } from '@mantine/spotlight';
 import { modals } from '@mantine/modals';
-import { useEffect, useRef, useState, type ComponentType, Suspense, lazy } from 'react';
+import { useEffect, useRef, useState, type ComponentType, type ReactElement, Suspense, lazy } from 'react';
 import {
   IconActivityHeartbeat, IconAdjustments, IconApps, IconBox, IconCheck, IconClipboardList, IconCode, IconDeviceDesktop, IconDownload, IconLayoutDashboard,
-  IconChevronDown, IconChevronsLeft, IconChevronsRight, IconDots, IconHeartRateMonitor, IconLayoutNavbar, IconLayoutSidebar, IconListCheck, IconLogout, IconMessages, IconMoon, IconNetwork, IconPalette, IconUsb, IconPlus, IconSearch,
+  IconChevronDown, IconChevronRight, IconChevronsLeft, IconChevronsRight, IconDots, IconHeartRateMonitor, IconLayoutNavbar, IconLayoutSidebar, IconListCheck, IconLogout, IconMessages, IconMoon, IconNetwork, IconPalette, IconUsb, IconPlus, IconSearch,
   IconServer2, IconSettings, IconShieldLock, IconSun, IconSunMoon, IconKey, IconReportAnalytics,
   IconTerminal2, IconAlertOctagon, IconPrinter, IconPackage, IconRouter, IconRocket,
 } from '@tabler/icons-react';
@@ -19,6 +19,8 @@ import type { AlertRow, DeviceType, IpadList, MachineRow } from './types';
 import { ALWAYS_SHOWN, DEVICE_ORDER, DEVICES } from './design/devices';
 import { Logo, LogoMark } from './design/Logo';
 import { useSkin } from './design/skin';
+import { GlassSheetNav, GlassSidebar, useMedia } from './design/GlassSidebar';
+import { fleetStatus } from './design/glasNav';
 import { TwoFactorSettings } from './design/twofa';
 import { ActivityIndicator, PowerBanner } from './design/activity';
 import { DashboardPage } from './pages/Dashboard';
@@ -199,21 +201,23 @@ function SearchField({ variant = 'wide', ...box }: { variant?: 'wide' | 'compact
   );
 }
 
-/** Stil (Command/Aurora) og tema (lyst/mørkt/system) – vælges fra topbjælken og huskes i browseren. */
-function LookMenu() {
+/** Stil (Command/Aurora/Glas) og tema (lyst/mørkt/system) – vælges fra topbjælken (i Glas også nederst i menuen) og huskes i browseren. */
+function LookMenu({ target }: { target?: (icon: ReactElement) => ReactElement }) {
   const { skin, setSkin, nav, setNav } = useSkin();
   const { colorScheme, setColorScheme } = useMantineColorScheme();
   const computed = useComputedColorScheme('light');
   const check = (on: boolean) => (on ? <IconCheck size={14} /> : <span style={{ width: 14 }} />);
+  const icon = computed === 'dark' ? <IconMoon size={17} /> : <IconSun size={17} />;
   return (
-    <Menu position="bottom-end" width={230} withinPortal>
+    <Menu position={target ? 'top-start' : 'bottom-end'} width={skin === 'glas' ? 270 : 230} withinPortal>
       <Menu.Target>
-        <ActionIcon variant="default" size="lg" aria-label="Udseende">{computed === 'dark' ? <IconMoon size={17} /> : <IconSun size={17} />}</ActionIcon>
+        {target ? target(icon) : <ActionIcon variant="default" size="lg" aria-label="Udseende">{icon}</ActionIcon>}
       </Menu.Target>
       <Menu.Dropdown>
         <Menu.Label>Stil</Menu.Label>
         <Menu.Item leftSection={check(skin === 'command')} onClick={() => setSkin('command')}>Command <Text span size="xs" c="dimmed">– skarp og rolig</Text></Menu.Item>
         <Menu.Item leftSection={check(skin === 'aurora')} onClick={() => setSkin('aurora')}>Aurora <Text span size="xs" c="dimmed">– farver og glas</Text></Menu.Item>
+        <Menu.Item leftSection={check(skin === 'glas')} onClick={() => setSkin('glas')}>Glas <Text span size="xs" c="dimmed">– blå, rund menu</Text></Menu.Item>
         <Menu.Divider />
         <Menu.Label>Tema</Menu.Label>
         <Menu.Item leftSection={<IconSun size={14} />} rightSection={check(colorScheme === 'light')} onClick={() => setColorScheme('light')}>Lyst</Menu.Item>
@@ -223,6 +227,25 @@ function LookMenu() {
         <Menu.Label>Menu</Menu.Label>
         <Menu.Item leftSection={<IconLayoutSidebar size={14} />} rightSection={check(nav === 'side')} onClick={() => setNav('side')}>I siden</Menu.Item>
         <Menu.Item leftSection={<IconLayoutNavbar size={14} />} rightSection={check(nav === 'top')} onClick={() => setNav('top')}>I toppen</Menu.Item>
+      </Menu.Dropdown>
+    </Menu>
+  );
+}
+
+const roleName = (role: string) => (role === 'admin' ? 'administrator' : role === 'parent' ? 'forælder' : 'læser');
+
+/** Brugerens menu: konto, indstillinger og log ud (bag billedet i topbjælken, i Glas også nederst i menuen). */
+function AccountMenu({ target, glass }: { target: ReactElement; glass?: boolean }) {
+  const { me, logout } = useMe();
+  const nav = useNavigate();
+  return (
+    <Menu position={glass ? 'top-start' : 'bottom-end'} withinPortal>
+      <Menu.Target>{target}</Menu.Target>
+      <Menu.Dropdown>
+        <Menu.Label>{me.username} · {roleName(me.role)}</Menu.Label>
+        <Menu.Item leftSection={<IconKey size={14} />} onClick={() => nav('/indstillinger?fane=konto')}>Min konto</Menu.Item>
+        <Menu.Item leftSection={<IconPalette size={14} />} onClick={() => nav('/indstillinger')}>Indstillinger</Menu.Item>
+        <Menu.Item leftSection={<IconLogout size={14} />} color="red" onClick={logout}>Log ud</Menu.Item>
       </Menu.Dropdown>
     </Menu>
   );
@@ -292,7 +315,7 @@ function StaffApp() {
   const embed = useEmbed();
   const [opened, { toggle, close }] = useDisclosure();
   const [enroll, { open: openEnroll, close: closeEnroll }] = useDisclosure();
-  const { me, logout, isAdmin } = useMe();
+  const { me, isAdmin } = useMe();
   // Opsætningsguidens "Tilføj din første maskine" lander her med ?tilfoej=1
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
@@ -301,7 +324,7 @@ function StaffApp() {
     window.history.replaceState(null, '', window.location.pathname + (q.size ? `?${q}` : ''));
     if (isAdmin) openEnroll();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const { nav: navPos, setNav } = useSkin();
+  const { skin, nav: navPos, setNav } = useSkin();
   const top = navPos === 'top';
   // indlejret (Kontrolrum): "I siden" giver også en sidemenu – på smalle skærme bruges fanebjælken
   const wide = useMediaQuery('(min-width: 48em)') ?? true;
@@ -311,6 +334,9 @@ function StaffApp() {
   const [collapsed, setCollapsed] = useState(() => readCollapsed(browserStorage()));
   const rail = railable && collapsed;
   const toggleRail = () => setCollapsed((v) => !v);
+  // Glas: den svævende sidemenu (kun menu i siden på bred skærm; telefonen og menu i toppen bruger de samme dele som før)
+  const glassWide = useMedia('(min-width: 48em)');   // rigtig fra første billede, så menuen ikke blinker på telefonen
+  const glassSide = skin === 'glas' && railable && glassWide;
   useEffect(() => writeCollapsed(browserStorage(), collapsed), [collapsed]);
   useEffect(() => {
     if (!railable) return;
@@ -334,6 +360,8 @@ function StaffApp() {
   const { data: accessRequests } = useAccessRequests(isAdmin);
   const groups = useNav(isAdmin, devices?.types);
   const pages = flatNav(groups);
+  const hereGroup = activeGroup(groups, loc.pathname);
+  const here = hereGroup?.items.find((p) => isActive(p.to, loc.pathname));
   const tabs = TABBAR.map((to) => pages.find((p) => p.to === to)).filter((p): p is Nav => !!p);
   const counts: Counts = {
     machines: machines.length,
@@ -379,8 +407,9 @@ function StaffApp() {
 
   return (
     <AppShell header={embed ? undefined : { height: 60 }}
-      navbar={embed && !embedSide ? undefined : { width: navWidth({ rail, embed: embedSide }), breakpoint: 'sm', collapsed: { mobile: !embedSide && !opened, desktop: !embed && top } }}
-      transitionDuration={NAV_TRANSITION_MS} padding={embed ? 'md' : 'lg'} className={embed ? undefined : 'fd-shell'}>
+      navbar={embed && (!embedSide || glassSide) ? undefined : { width: navWidth({ rail, embed: embedSide }), breakpoint: 'sm', collapsed: { mobile: !embedSide && !opened, desktop: glassSide || (!embed && top) } }}
+      transitionDuration={NAV_TRANSITION_MS} padding={embed ? 'md' : 'lg'} className={embed ? undefined : 'fd-shell'}
+      data-glas-side={glassSide || undefined} data-glas-rail={(glassSide && collapsed) || undefined}>
       {!embed && <AppShell.Header>
         <Group h="100%" px="lg" gap="sm" wrap="nowrap">
           <UnstyledButton hiddenFrom="sm" onClick={() => nav('/')}><LogoMark size={26} /></UnstyledButton>
@@ -389,7 +418,8 @@ function StaffApp() {
             <UnstyledButton visibleFrom="sm" hiddenFrom="lg" onClick={() => nav('/')} aria-label="Til forsiden"><LogoMark size={26} /></UnstyledButton>
             <TopNav groups={groups} c={counts} />
           </>}
-          {!top && <SearchField visibleFrom="sm" style={{ flex: '0 1 380px' }} />}
+          {!glassSide && !top && <SearchField visibleFrom="sm" style={{ flex: '0 1 380px' }} />}
+          {glassSide && here && <div className="gl-crumb">{hereGroup && hereGroup.label !== here.label && <><span>{hereGroup.label}</span><IconChevronRight size={14} aria-hidden /></>}<strong>{here.label}</strong></div>}
           <SearchField variant="phone" hiddenFrom="sm" style={{ flex: 1 }} />
           <Box visibleFrom="sm" style={{ flex: 1 }} />
           {top && <SearchField variant="compact" visibleFrom="lg" style={{ width: 210, flexShrink: 0 }} />}
@@ -399,18 +429,18 @@ function StaffApp() {
           {isAdmin && <Button className="fd-primary" leftSection={<IconPlus size={16} />} onClick={openEnroll} visibleFrom={top ? 'xl' : 'sm'} style={{ flexShrink: 0 }}>Tilføj maskine</Button>}
           {isAdmin && top && <ActionIcon className="fd-primary" size="lg" onClick={openEnroll} visibleFrom="sm" hiddenFrom="xl" aria-label="Tilføj maskine" title="Tilføj maskine"><IconPlus size={17} /></ActionIcon>}
           <LookMenu />
-          <Menu position="bottom-end" withinPortal>
-            <Menu.Target><Avatar radius="xl" size={34} color="initials" name={me.username} style={{ cursor: 'pointer' }} /></Menu.Target>
-            <Menu.Dropdown>
-              <Menu.Label>{me.username} · {me.role === 'admin' ? 'administrator' : me.role === 'parent' ? 'forælder' : 'læser'}</Menu.Label>
-              <Menu.Item leftSection={<IconKey size={14} />} onClick={() => nav('/indstillinger?fane=konto')}>Min konto</Menu.Item>
-              <Menu.Item leftSection={<IconPalette size={14} />} onClick={() => nav('/indstillinger')}>Indstillinger</Menu.Item>
-              <Menu.Item leftSection={<IconLogout size={14} />} color="red" onClick={logout}>Log ud</Menu.Item>
-            </Menu.Dropdown>
-          </Menu>
+          <AccountMenu target={<Avatar radius="xl" size={34} color="initials" name={me.username} className="fd-avatar" style={{ cursor: 'pointer' }} />} />
         </Group>
       </AppShell.Header>}
-      {(!embed || embedSide) && <AppShell.Navbar p={rail ? 10 : 'sm'} id="fd-sidenav" className="fd-navbar" data-rail={rail || undefined}>
+      {glassSide && <GlassSidebar groups={groups} counts={counts} status={fleetStatus({ machines, alerts, upgrades: counts.upgrades })} version={me.version}
+        collapsed={collapsed} setCollapsed={setCollapsed}
+        account={embed ? undefined : <AccountMenu glass target={(
+          <button type="button" className="gl-account" aria-label={`Konto: ${me.username}`} data-tip={me.username}>
+            <span className="gl-avatar" aria-hidden>{me.username.slice(0, 2).toUpperCase()}</span>
+            <span className="gl-label"><strong>{me.username}</strong><small>{roleName(me.role)}</small></span>
+          </button>)} />}
+        look={<LookMenu target={(icon) => <button type="button" className="gl-round gl-look" aria-label="Udseende" data-tip="Udseende">{icon}</button>} />} />}
+      {(!embed || embedSide) && !glassSide && <AppShell.Navbar p={rail ? 10 : 'sm'} id="fd-sidenav" className="fd-navbar" data-rail={rail || undefined}>
         {!embed && <AppShell.Section px={rail ? 0 : 8} pt={4} pb={14} visibleFrom="sm" className="fd-nav-logo">
           <UnstyledButton onClick={() => nav('/')} aria-label="Til forsiden">{rail ? <LogoMark size={30} /> : <Logo size={30} />}</UnstyledButton>
         </AppShell.Section>}
@@ -420,7 +450,7 @@ function StaffApp() {
             : <SearchField variant="compact" style={{ width: '100%' }} />}
         </AppShell.Section>}
         <AppShell.Section grow component={ScrollArea} type={rail ? 'scroll' : undefined} scrollbarSize={rail ? 4 : undefined}>
-          <SideNav groups={groups} c={counts} onClick={close} rail={rail} />
+          {skin === 'glas' ? <GlassSheetNav groups={groups} counts={counts} onClick={close} /> : <SideNav groups={groups} c={counts} onClick={close} rail={rail} />}
         </AppShell.Section>
         <AppShell.Section className="fd-nav-foot">
           {embedSide && (rail

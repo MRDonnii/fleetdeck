@@ -5,6 +5,8 @@ import '@mantine/spotlight/styles.css';
 import '@fontsource-variable/inter';
 import './design/fleetdeck.css';
 import './mobile.css';
+import './design/glas.css';
+import './design/glas-menu.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router';
