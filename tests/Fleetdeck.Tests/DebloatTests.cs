@@ -147,6 +147,25 @@ public class DebloatCatalogTests
     }
 
     [Fact]
+    public void Powershell_functions_are_not_shadowed_by_builtin_aliases()
+    {
+        // I Windows PowerShell 5.1 vinder et alias over en funktion med samme navn ("mount" = New-PSDrive, "r" = Invoke-History),
+        // så en funktion med et af de navne bliver aldrig kaldt – fx blev standardprofilen og offline brugere stille sprunget over.
+        string[] aliases = ["ac", "cat", "cd", "clc", "clear", "cli", "clp", "cls", "clv", "compare", "copy", "cp", "cpi", "cpp", "curl",
+            "del", "diff", "dir", "echo", "epal", "erase", "fc", "fl", "foreach", "ft", "fw", "gal", "gc", "gci", "gcm", "gdr", "gi",
+            "gl", "gm", "gp", "gps", "group", "gu", "gv", "h", "history", "icm", "iex", "ii", "ipmo", "irm", "iwr", "kill", "lp", "ls",
+            "man", "md", "measure", "mi", "mount", "move", "mp", "mv", "nal", "ndr", "ni", "nv", "oh", "popd", "ps", "pushd", "pwd",
+            "r", "rd", "rdr", "ren", "ri", "rm", "rmdir", "rni", "rnp", "rp", "rv", "sal", "saps", "sasv", "sc", "select", "set", "si",
+            "sl", "sleep", "sls", "sort", "sp", "spps", "spsv", "start", "sv", "tee", "type", "wget", "where", "write"];
+        var printers = PrinterCommands.Windows([]);
+        foreach (var script in new[] { DebloatScript.Engine, printers })
+            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(script, @"\bfunction\s+([A-Za-z][\w-]*)"))
+                Assert.DoesNotContain(m.Groups[1].Value.ToLowerInvariant(), aliases);
+        Assert.Contains("function Mount-FdHive(", DebloatScript.Engine);
+        Assert.DoesNotContain("= Mount '", DebloatScript.Engine);
+    }
+
+    [Fact]
     public void Power_plan_guids_are_valid_and_only_fleetdecks_copies_can_be_deleted()
     {
         const string guid = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";

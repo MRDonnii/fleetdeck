@@ -238,7 +238,7 @@ public class PrinterTests
         Assert.Contains("Put 'Kontor''; Remove-Item C:- -Recurse; ''' 'ipp://192.0.2.40/ipp/print' '192.0.2.40' '' 'Kontoret'", ps);
         Assert.Contains("-IppURL $u", ps);
         Assert.Contains("Conf 'Kontor''; Remove-Item C:- -Recurse; ''' 'A4' 'TwoSidedLongEdge' $true", ps);
-        Assert.Contains("R 'p1' $true ''", ps);
+        Assert.Contains("Write-FdStep 'p1' $true ''", ps);
         Assert.DoesNotContain("Remove-Printer -Name", ps.Split("try {")[^1]);
     }
 
@@ -253,7 +253,7 @@ public class PrinterTests
         Assert.Contains("'HP Universal Printing PCL 6'", ps);
         Assert.Contains("Conf 'Kontorprinter' 'Letter' 'OneSided' $false", ps);
         Assert.Contains("Remove-Printer -Name 'Gammel'", ps);
-        Assert.Contains("R 'p2' $true ''", ps);
+        Assert.Contains("Write-FdStep 'p2' $true ''", ps);
     }
 
     [Fact]

@@ -68,12 +68,16 @@ if ($action -ne 'detect' -and $plan.restorePoint -and $items.Count -gt 0) {
 $hives = New-Object System.Collections.ArrayList
 $mounted = New-Object System.Collections.ArrayList
 $plKey = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList'
-function Mount([string]$id, [string]$dat) {
-    if (-not (Test-Path -LiteralPath $dat)) { return $null }
+# Navnet må ikke være "Mount": i PowerShell 5.1 er "mount" et indbygget alias for New-PSDrive, og aliaser vinder over
+# funktioner – så blev standardprofilen, offline brugere og deres UsrClass stille sprunget over.
+function Mount-FdHive([string]$id, [string]$dat) {
+    if (-not (Test-Path -LiteralPath $dat)) { Say "Advarsel: profilen $id blev sprunget over – filen $dat findes ikke"; return $null }
     $name = 'FD_' + ($id -replace '[^A-Za-z0-9]', '_')
     if ($HKU.GetSubKeyNames() -contains $name) { $null = & reg.exe unload "HKU\$name" 2>&1 }   # rester fra et afbrudt job
     $out = & reg.exe load "HKU\$name" "$dat" 2>&1
-    if ($LASTEXITCODE -ne 0) { Say "Kunne ikke indlæse profilen $id ($out)"; return $null }
+    if ($LASTEXITCODE -ne 0 -or -not ($HKU.GetSubKeyNames() -contains $name)) {
+        Say "Advarsel: profilen $id kunne ikke indlæses fra $dat og bliver sprunget over (reg load: $(@($out) -join ' '))"; return $null
+    }
     [void]$mounted.Add($name); return $name
 }
 $needUsers = @($items | Where-Object { @($_.reg | Where-Object { $_.hive -ne 'HKLM' }).Count -gt 0 }).Count -gt 0
@@ -86,12 +90,12 @@ if ($needUsers) {
         if ($HKU.GetSubKeyNames() -contains $sid) { [void]$hives.Add(@{ id = $sid; sub = $sid; kind = 'user'; name = $uname }); continue }
         if (-not $plan.loadOffline) { continue }   # tjek: rør ikke profiler for brugere, der ikke er logget ind
         if (-not $img) { continue }
-        $m = Mount $sid (Join-Path $img 'NTUSER.DAT')
+        $m = Mount-FdHive $sid (Join-Path $img 'NTUSER.DAT')
         if ($m) { [void]$hives.Add(@{ id = $sid; sub = $m; kind = 'user'; name = $uname }) }
     }
     $defDir = [Environment]::ExpandEnvironmentVariables([string](Get-ItemProperty $plKey -ErrorAction SilentlyContinue).Default)
     if (-not $defDir) { $defDir = "$env:SystemDrive\Users\Default" }
-    $m = Mount 'DEFAULT' (Join-Path $defDir 'NTUSER.DAT')
+    $m = Mount-FdHive 'DEFAULT' (Join-Path $defDir 'NTUSER.DAT')
     if ($m) { [void]$hives.Add(@{ id = 'DEFAULT'; sub = $m; kind = 'default'; name = 'DEFAULT' }) }
 }
 # brugernes klasser (HKCU\Software\Classes) ligger i UsrClass.dat og ikke i NTUSER.DAT
@@ -103,7 +107,7 @@ if (@($items | Where-Object { @($_.reg | Where-Object { $_.hive -eq 'CLASSES' })
         if (-not $plan.loadOffline) { continue }
         $img = [Environment]::ExpandEnvironmentVariables([string](Get-ItemProperty "$plKey\$($h.id)" -ErrorAction SilentlyContinue).ProfileImagePath)
         if (-not $img) { continue }
-        $m = Mount "$($h.id)-C" (Join-Path $img 'AppData\Local\Microsoft\Windows\UsrClass.dat')
+        $m = Mount-FdHive "$($h.id)-C" (Join-Path $img 'AppData\Local\Microsoft\Windows\UsrClass.dat')
         if ($m) { [void]$classHives.Add(@{ id = $h.id; sub = $m; kind = 'user'; name = $h.name }) }
     }
 }

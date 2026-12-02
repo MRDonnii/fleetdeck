@@ -329,7 +329,8 @@ public static class PrinterCommands
     {
         var sb = new StringBuilder("""
             $ErrorActionPreference = 'Stop'
-            function R([string]$k, [bool]$ok, [string]$m) { if ($ok) { Write-Output ('::p ' + $k + ' ok') } else { Write-Output ('::p ' + $k + ' err ' + ($m -replace '\s+', ' ')) } }
+            # Ikke "R": i Windows PowerShell 5.1 er "r" et indbygget alias (Invoke-History), og aliaser vinder over funktioner
+            function Write-FdStep([string]$k, [bool]$ok, [string]$m) { if ($ok) { Write-Output ('::p ' + $k + ' ok') } else { Write-Output ('::p ' + $k + ' err ' + ($m -replace '\s+', ' ')) } }
             function Conf([string]$n, [string]$paper, [string]$duplex, [bool]$color) {
               try { Set-PrintConfiguration -PrinterName $n -PaperSize $paper } catch { }
               try { Set-PrintConfiguration -PrinterName $n -DuplexingMode $duplex } catch { }
@@ -368,7 +369,7 @@ public static class PrinterCommands
                 }
                 sb.Append($"  Conf {n} {Ps(WindowsPaper(s.Paper))} {Ps(WindowsDuplex(s.Duplex))} {(s.Color ? "$true" : "$false")}\n");
             }
-            sb.Append($"  R {k} $true ''\n}} catch {{ R {k} $false $_.Exception.Message }}\n");
+            sb.Append($"  Write-FdStep {k} $true ''\n}} catch {{ Write-FdStep {k} $false $_.Exception.Message }}\n");
         }
         return sb.ToString();
     }
