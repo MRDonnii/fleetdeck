@@ -53,7 +53,7 @@ public sealed record ApiKeyRejection(DateTime At, string Ip, string Reason, stri
 public sealed class ApiKeyGuard(TimeProvider clock, ILogger<ApiKeyGuard> log)
 {
     public const string RejectedSetting = "api_key_rejected";
-    public const int ReadPerMinute = 60, ControlPerMinute = 10, FailuresPerIp = 10;
+    public const int ReadPerMinute = 60, ControlPerMinute = 10, FailuresPerIp = 10, MaxTrackedIps = 1000;
     public static readonly TimeSpan Minute = TimeSpan.FromMinutes(1), FailureWindow = TimeSpan.FromMinutes(5), UseWriteEvery = TimeSpan.FromSeconds(60);
 
     private sealed class Window { public DateTimeOffset Start; public int Count; }
@@ -83,11 +83,50 @@ public sealed class ApiKeyGuard(TimeProvider clock, ILogger<ApiKeyGuard> log)
         }
     }
 
+    private void PruneFailures(DateTimeOffset now)
+    {
+        if (failures.Count <= MaxTrackedIps) return;
+        foreach (var kv in failures)
+        {
+            bool expired;
+            lock (kv.Value) { expired = now - kv.Value.Start >= FailureWindow; }
+            if (expired) failures.TryRemove(kv);
+        }
+        if (failures.Count > MaxTrackedIps * 2)
+            foreach (var kv in failures.Take(failures.Count - MaxTrackedIps))
+                failures.TryRemove(kv);
+    }
+
+    private void PruneRejections(DateTimeOffset now)
+    {
+        if (rejectWritten.Count <= MaxTrackedIps) return;
+        foreach (var kv in rejectWritten)
+            if (now - kv.Value >= UseWriteEvery) rejectWritten.TryRemove(kv);
+        if (rejectWritten.Count > MaxTrackedIps * 2)
+            foreach (var kv in rejectWritten.Take(rejectWritten.Count - MaxTrackedIps))
+                rejectWritten.TryRemove(kv);
+    }
+
     /// <summary>Er IP'en bremset efter for mange forkerte nøgler?</summary>
-    public bool Blocked(string ip, out int retryAfter) => !Take(failures, ip, FailuresPerIp, FailureWindow, out retryAfter, count: false);
+    public bool Blocked(string ip, out int retryAfter)
+    {
+        retryAfter = 0;
+        if (!failures.TryGetValue(ip, out var w)) return false;
+        var now = Now;
+        lock (w)
+        {
+            if (now - w.Start >= FailureWindow) { failures.TryRemove(new KeyValuePair<string, Window>(ip, w)); return false; }
+            retryAfter = Math.Max(1, (int)Math.Ceiling((w.Start + FailureWindow - now).TotalSeconds));
+            return w.Count >= FailuresPerIp;
+        }
+    }
 
     /// <summary>Et forkert forsøg fra IP'en (tæller mod bremsen).</summary>
-    public void Failed(string ip) => Take(failures, ip, int.MaxValue, FailureWindow, out _);
+    public void Failed(string ip)
+    {
+        PruneFailures(Now);
+        Take(failures, ip, int.MaxValue, FailureWindow, out _);
+    }
 
     /// <summary>Pr. nøgle: læse-kald og styre-kald (control/admin) har hver sin grænse.</summary>
     public bool TakeCall(int keyId, string need, out int retryAfter) => ApiScopes.Level(need) >= ApiScopes.Level(ApiScopes.Control)
@@ -122,6 +161,7 @@ public sealed class ApiKeyGuard(TimeProvider clock, ILogger<ApiKeyGuard> log)
     {
         lastRejected = r;
         var now = Now;
+        PruneRejections(now);
         var write = true;
         rejectWritten.AddOrUpdate(r.Ip, now, (_, prev) => { write = now - prev >= UseWriteEvery; return write ? now : prev; });
         return write;

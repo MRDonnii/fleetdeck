@@ -25,10 +25,24 @@ function label(table: HTMLTableElement) {
   }
 }
 
+const TABLE_SEL = 'table, tbody, tr, td';
+
+function touchesTable(m: MutationRecord) {
+  const el = m.target instanceof Element ? m.target : m.target.parentElement;
+  if (!el || el.closest('.xterm')) return false;
+  if (el.closest(TABLE_SEL)) return true;
+  for (const n of m.addedNodes) {
+    if (n instanceof Element && (n.matches(TABLE_SEL) || n.querySelector(TABLE_SEL))) return true;
+  }
+  return false;
+}
+
 export function startTableLabels() {
   let queued = false;
   const run = () => { queued = false; document.querySelectorAll<HTMLTableElement>('table.mantine-Table-table').forEach(label); };
-  const obs = new MutationObserver(() => { if (!queued) { queued = true; requestAnimationFrame(run); } });
+  const obs = new MutationObserver((ms) => {
+    if (!queued && ms.some(touchesTable)) { queued = true; requestAnimationFrame(run); }
+  });
   obs.observe(document.body, { childList: true, subtree: true, characterData: true });
   run();
 }

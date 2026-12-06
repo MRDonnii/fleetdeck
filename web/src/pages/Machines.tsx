@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { ActionIcon, Badge, Button, Code, Divider, Group, Menu, Modal, SegmentedControl, Select, SimpleGrid, Stack, Table, Tabs, TagsInput, Text, Textarea, TextInput, Tooltip, ScrollArea } from '@mantine/core';
 import { CopyButton } from '../design/copy';
@@ -206,7 +206,7 @@ export function MachinePage() {
           ))}
         </Tabs.List>
       </Tabs>
-      {tab === 'overblik' && <Overview m={m} />}
+      {tab === 'overblik' && <Overview key={m.id} m={m} />}
       {tab === 'unraid' && m.health.unraid && <UnraidTab m={m} />}
       {tab === 'helbred' && <HealthTab m={m} />}
       {tab === 'logs' && isAdmin && <LogsTab m={m} />}
@@ -679,7 +679,9 @@ function InAllRun({ job, name, id }: { job: JobRow; name: string; id: string }) 
   const now = job.status === 'running' && !!p.step && (p.step.includes(name) || p.step.includes(`: ${id}`));
   // Et opdateret program forsvinder fra listen med det samme. Står det her stadig, efter at det var i gang, fejlede det eller blev sprunget over.
   const seen = useRef(false);
-  if (now) seen.current = true;
+  useEffect(() => {
+    if (now) seen.current = true;
+  }, [now]);
   if (now) return <Badge size="sm" color="blue" variant="light">Opdateres nu</Badge>;
   if (seen.current) return <Badge size="sm" color="orange" variant="light" title="Se resultatet, når Opdatér alt er færdig">Fejlede – sprunget over</Badge>;
   return <Text size="xs" c="dimmed">Venter i "Opdatér alt"</Text>;

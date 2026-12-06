@@ -1,5 +1,7 @@
 using System.Security.Claims;
+using System.Security.Cryptography;
 using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Fleetdeck.Server.Data;
@@ -64,52 +66,107 @@ public sealed class MachineViews(AppDb db, ComplianceService compliance, AgentBi
     public static bool Online(Machine m, double poll) => m.LastSeen is { } s && s > DateTime.UtcNow.AddSeconds(-Math.Max(3 * poll + 30, 120));
 
     public async Task<Dictionary<string, object?>> Row(Machine m, double poll)
-    {
-        var facts = Json.Des<SystemFacts>(m.FactsJson);
-        var h = Json.Des<HealthReport>(m.HealthJson);
-        return new()
-        {
-            ["id"] = m.Id, ["name"] = m.Label, ["hostname"] = m.Name, ["renamed"] = m.DisplayName is not null, ["platform"] = m.Platform, ["online"] = Online(m, poll), ["lastSeen"] = m.LastSeen, ["onlineSince"] = m.OnlineSince, ["ip"] = m.Ip, ["mac"] = m.Mac,
-            ["user"] = m.User, ["profileId"] = m.ProfileId, ["profile"] = m.Profile?.Name, ["tags"] = m.Tags,
-            ["webUrl"] = m.WebUrl ?? (facts.Os is { } fos && fos.Contains("unraid", StringComparison.OrdinalIgnoreCase) && m.Ip is { Length: > 0 } wip ? $"http://{wip}" : null),
-            ["os"] = facts.Os, ["osVersion"] = facts.OsVersion, ["model"] = facts.Model, ["distro"] = facts.Distro,
-            ["agentVersion"] = m.AgentVersion, ["agentCurrent"] = m.AgentVersion == agent.VersionFor(m.Platform),
-            ["compliance"] = ComplianceService.Summarize(await compliance.Evaluate(m.Id)),
-            ["upgrades"] = await UpgradeLocks.OpenCount(db, m.Id),
-            ["jobsActive"] = await db.Jobs.CountAsync(j => j.MachineId == m.Id && JobStatus.Active.Contains(j.Status)),
-            ["healthScore"] = m.HealthScore, ["healthState"] = m.HealthState,
-            ["cpu"] = h.Live.Cpu, ["ram"] = h.Live.Ram,
-            // forsidens kort: fuldeste drev, CPU-temperatur, oppetid og fjernskrivebord (uden adgangskode)
-            ["disk"] = h.Live.Volumes.Count > 0 ? h.Live.Volumes.Max(v => v.PctUsed) : (double?)null,
-            ["temp"] = h.Live.Temps.Cpu is double tc ? Math.Round(tc) : null,
-            ["uptimeH"] = h.Live.UptimeH,
-            ["headless"] = h.Live.HeadlessBrowsers,
-            ["net"] = NetParse.Brief(h.Network),   // primær adapter: kablet/Wi-Fi, hastighed, signal
-            ["remote"] = h.Remote is { Id.Length: > 0 } rd ? new { rd.Id, rd.Error } : null,
-            ["power"] = Online(m, poll) && h.Live.PowerAt is { } pa && pa > DateTime.UtcNow.AddMinutes(-2) ? new { mode = h.Live.PowerMode, at = pa } : null,
-            ["running"] = await db.Jobs.AsNoTracking().Where(j => j.MachineId == m.Id && j.Status == JobStatus.Running).OrderBy(j => j.Started)
-                .Select(j => new { j.Id, j.Title, j.Progress, j.Step }).FirstOrDefaultAsync(),
-            ["alerts"] = await db.Alerts.CountAsync(a => a.MachineId == m.Id && a.Resolved == null && a.Acknowledged == null && a.Severity != "info"),
-            // tillid mellem agent og server (docs/sikkerhed-agent.md)
-            ["replacesId"] = m.ReplacesId,
-            ["replacesName"] = m.ReplacesId is int rid ? await db.Machines.Where(x => x.Id == rid).Select(x => x.DisplayName ?? x.Name).FirstOrDefaultAsync() : null,
-            ["enrollMethod"] = m.EnrollMethod, ["jobTrust"] = m.JobTrust, ["trustError"] = m.TrustError, ["trustErrorAt"] = m.TrustErrorAt,
-            ["transport"] = m.Transport, ["tlsPinned"] = m.TlsPinned,
-        };
-    }
+        => (await BuildRows([m], poll))[0];
 
     public async Task<List<Dictionary<string, object?>>> Rows()
     {
         var poll = await Poll();
-        var list = new List<Dictionary<string, object?>>();
-        foreach (var m in await db.Machines.AsNoTracking().Include(x => x.Profile).OrderBy(x => x.DisplayName ?? x.Name).ToListAsync())
-            list.Add(await Row(m, poll));
+        var machines = await db.Machines.AsNoTracking().Include(x => x.Profile).OrderBy(x => x.DisplayName ?? x.Name).ToListAsync();
+        return await BuildRows(machines, poll);
+    }
+
+    private async Task<List<Dictionary<string, object?>>> BuildRows(IReadOnlyList<Machine> machines, double poll)
+    {
+        if (machines.Count == 0) return [];
+        var machineIds = machines.Select(m => m.Id).Distinct().ToList();
+
+        // hvis Row() kaldes med en Machine uden Include(Profile), hentes manglende profiler samlet
+        var missingProfileIds = machines.Where(m => m.ProfileId is not null && m.Profile is null)
+            .Select(m => m.ProfileId!.Value).Distinct().ToList();
+        var extraProfiles = missingProfileIds.Count == 0 ? []
+            : await db.Profiles.AsNoTracking().Where(p => missingProfileIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id);
+
+        var complianceByMachine = await compliance.EvaluateBatch(machines);
+        var globalLocks = await UpgradeLocks.Global(db);
+        var upgradesByMachine = (await db.Upgrades.AsNoTracking()
+                .Where(u => machineIds.Contains(u.MachineId))
+                .Select(u => new { u.MachineId, u.WingetId }).ToListAsync())
+            .GroupBy(u => u.MachineId)
+            .ToDictionary(g => g.Key, g => g.Select(x => x.WingetId).ToList());
+        var activeJobsByMachine = await db.Jobs.AsNoTracking()
+            .Where(j => machineIds.Contains(j.MachineId) && JobStatus.Active.Contains(j.Status))
+            .GroupBy(j => j.MachineId)
+            .Select(g => new { MachineId = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.MachineId, x => x.Count);
+        var runningByMachine = (await db.Jobs.AsNoTracking()
+                .Where(j => machineIds.Contains(j.MachineId) && j.Status == JobStatus.Running)
+                .OrderBy(j => j.Started)
+                .Select(j => new { j.MachineId, j.Id, j.Title, j.Progress, j.Step }).ToListAsync())
+            .GroupBy(j => j.MachineId)
+            .ToDictionary(g => g.Key, g =>
+            {
+                var r = g.First();
+                return (object)new { r.Id, r.Title, r.Progress, r.Step };
+            });
+        var alertsByMachine = await db.Alerts.AsNoTracking()
+            .Where(a => machineIds.Contains(a.MachineId) && a.Resolved == null && a.Acknowledged == null && a.Severity != "info")
+            .GroupBy(a => a.MachineId)
+            .Select(g => new { MachineId = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.MachineId, x => x.Count);
+
+        var replaceIds = machines.Where(m => m.ReplacesId is not null).Select(m => m.ReplacesId!.Value).Distinct().ToList();
+        var replacesNames = replaceIds.Count == 0 ? []
+            : await db.Machines.AsNoTracking().Where(x => replaceIds.Contains(x.Id))
+                .Select(x => new { x.Id, Name = x.DisplayName ?? x.Name })
+                .ToDictionaryAsync(x => x.Id, x => x.Name);
+
+        var list = new List<Dictionary<string, object?>>(machines.Count);
+        foreach (var m in machines)
+        {
+            var profile = m.Profile ?? (m.ProfileId is int pid ? extraProfiles.GetValueOrDefault(pid) : null);
+            var lockSet = new HashSet<string>(globalLocks, StringComparer.OrdinalIgnoreCase);
+            foreach (var x in m.UpgradeExclude) lockSet.Add(x);
+            if (profile is not null) foreach (var x in profile.UpgradeExclude) lockSet.Add(x);
+            var openUpgrades = upgradesByMachine.GetValueOrDefault(m.Id)?.Count(id => !lockSet.Contains(id)) ?? 0;
+
+            var facts = Json.Des<SystemFacts>(m.FactsJson);
+            var h = Json.Des<HealthReport>(m.HealthJson);
+            list.Add(new()
+            {
+                ["id"] = m.Id, ["name"] = m.Label, ["hostname"] = m.Name, ["renamed"] = m.DisplayName is not null, ["platform"] = m.Platform, ["online"] = Online(m, poll), ["lastSeen"] = m.LastSeen, ["onlineSince"] = m.OnlineSince, ["ip"] = m.Ip, ["mac"] = m.Mac,
+                ["user"] = m.User, ["profileId"] = m.ProfileId, ["profile"] = profile?.Name, ["tags"] = m.Tags,
+                ["webUrl"] = m.WebUrl ?? (facts.Os is { } fos && fos.Contains("unraid", StringComparison.OrdinalIgnoreCase) && m.Ip is { Length: > 0 } wip ? $"http://{wip}" : null),
+                ["os"] = facts.Os, ["osVersion"] = facts.OsVersion, ["model"] = facts.Model, ["distro"] = facts.Distro,
+                ["agentVersion"] = m.AgentVersion, ["agentCurrent"] = m.AgentVersion == agent.VersionFor(m.Platform),
+                ["compliance"] = ComplianceService.Summarize(complianceByMachine[m.Id]),
+                ["upgrades"] = openUpgrades,
+                ["jobsActive"] = activeJobsByMachine.GetValueOrDefault(m.Id),
+                ["healthScore"] = m.HealthScore, ["healthState"] = m.HealthState,
+                ["cpu"] = h.Live.Cpu, ["ram"] = h.Live.Ram,
+                // forsidens kort: fuldeste drev, CPU-temperatur, oppetid og fjernskrivebord (uden adgangskode)
+                ["disk"] = h.Live.Volumes.Count > 0 ? h.Live.Volumes.Max(v => v.PctUsed) : (double?)null,
+                ["temp"] = h.Live.Temps.Cpu is double tc ? Math.Round(tc) : null,
+                ["uptimeH"] = h.Live.UptimeH,
+                ["headless"] = h.Live.HeadlessBrowsers,
+                ["net"] = NetParse.Brief(h.Network),   // primær adapter: kablet/Wi-Fi, hastighed, signal
+                ["remote"] = h.Remote is { Id.Length: > 0 } rd ? new { rd.Id, rd.Error } : null,
+                ["power"] = Online(m, poll) && h.Live.PowerAt is { } pa && pa > DateTime.UtcNow.AddMinutes(-2) ? new { mode = h.Live.PowerMode, at = pa } : null,
+                ["running"] = runningByMachine.GetValueOrDefault(m.Id),
+                ["alerts"] = alertsByMachine.GetValueOrDefault(m.Id),
+                // tillid mellem agent og server (docs/sikkerhed-agent.md)
+                ["replacesId"] = m.ReplacesId,
+                ["replacesName"] = m.ReplacesId is int rid ? replacesNames.GetValueOrDefault(rid) : null,
+                ["enrollMethod"] = m.EnrollMethod, ["jobTrust"] = m.JobTrust, ["trustError"] = m.TrustError, ["trustErrorAt"] = m.TrustErrorAt,
+                ["transport"] = m.Transport, ["tlsPinned"] = m.TlsPinned,
+            });
+        }
         return list;
     }
 }
 
 public static partial class AdminEndpoints
 {
+
     [GeneratedRegex(@"[^\w.\- ()+]")] private static partial Regex BadFileChars();
 
     /// <summary>Alarmer med hjælperens forklaring, anbefalet rettelse og status for seneste rettelse.</summary>
@@ -216,11 +273,22 @@ public static partial class AdminEndpoints
         api.MapGet("/upgrades", async (AppDb db, SettingsService s) =>
         {
             var poll = await s.GetNum("poll_seconds", 30);
-            var ms = await db.Machines.AsNoTracking().Select(m => new { m.Id, Name = m.DisplayName ?? m.Name, m.Platform, m.LastSeen, m.FactsJson }).ToListAsync();
+            var ms = await db.Machines.AsNoTracking().Select(m => new { m.Id, Name = m.DisplayName ?? m.Name, m.Platform, m.LastSeen, m.FactsJson, m.UpgradeExclude, m.ProfileId }).ToListAsync();
             var ups = await db.Upgrades.AsNoTracking().ToListAsync();
             var global = await UpgradeLocks.Global(db);
-            var locks = new Dictionary<int, Dictionary<string, string>>();
-            foreach (var m in ms) locks[m.Id] = await UpgradeLocks.For(db, m.Id, global);
+            var profileIds = ms.Where(m => m.ProfileId is not null).Select(m => m.ProfileId!.Value).Distinct().ToList();
+            var profExcludes = profileIds.Count == 0 ? []
+                : await db.Profiles.AsNoTracking().Where(p => profileIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id, p => p.UpgradeExclude);
+            var locks = new Dictionary<int, Dictionary<string, string>>(ms.Count);
+            foreach (var m in ms)
+            {
+                var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                if (m.ProfileId is int pid && profExcludes.TryGetValue(pid, out var px))
+                    foreach (var x in px) d[x] = "profil";
+                foreach (var x in m.UpgradeExclude) d[x] = "maskine";
+                foreach (var x in global) d[x] = "alle";
+                locks[m.Id] = d;
+            }
             return ups.Join(ms, u => u.MachineId, m => m.Id, (u, m) => new
             {
                 machineId = m.Id, machine = m.Name, m.Platform, online = m.LastSeen > DateTime.UtcNow.AddSeconds(-poll * 3 - 60),
@@ -878,10 +946,17 @@ public static partial class AdminEndpoints
         api.MapGet("/profiles", async (AppDb db, SettingsService s) =>
         {
             var def = await s.DefaultProfileId();
-            var list = new List<object>();
-            foreach (var p in await db.Profiles.AsNoTracking().OrderBy(p => p.Name).ToListAsync())
-                list.Add(ProfileOut(p, await db.Machines.CountAsync(m => m.ProfileId == p.Id), await db.ProfilePackages.CountAsync(x => x.ProfileId == p.Id), def));
-            return list;
+            var profiles = await db.Profiles.AsNoTracking().OrderBy(p => p.Name).ToListAsync();
+            var machineCounts = await db.Machines.AsNoTracking()
+                .Where(m => m.ProfileId != null)
+                .GroupBy(m => m.ProfileId!.Value)
+                .Select(g => new { ProfileId = g.Key, Count = g.Count() })
+                .ToDictionaryAsync(x => x.ProfileId, x => x.Count);
+            var pkgCounts = await db.ProfilePackages.AsNoTracking()
+                .GroupBy(x => x.ProfileId)
+                .Select(g => new { ProfileId = g.Key, Count = g.Count() })
+                .ToDictionaryAsync(x => x.ProfileId, x => x.Count);
+            return profiles.Select(p => ProfileOut(p, machineCounts.GetValueOrDefault(p.Id), pkgCounts.GetValueOrDefault(p.Id), def)).ToList();
         });
         api.MapGet("/profiles/{id:int}", async (int id, AppDb db, SettingsService s) =>
         {
@@ -1054,6 +1129,7 @@ public static partial class AdminEndpoints
         });
         adm.MapPut("/scripts/{id:int}", async (int id, ScriptDto d, AppDb db, AuditService audit, ClaimsPrincipal u) =>
         {
+            if (string.IsNullOrWhiteSpace(d.Name)) return Results.BadRequest(new { error = "Scriptet skal have et navn" });
             var s = await db.Scripts.FindAsync(id);
             if (s is null) return Results.NotFound();
             s.Name = d.Name.Trim(); s.Description = d.Description ?? ""; s.RunAs = RunAs.All.Contains(d.RunAs) ? d.RunAs! : RunAs.System; s.Body = d.Body ?? "";
@@ -1161,7 +1237,11 @@ public static partial class AdminEndpoints
         {
             var d = new Dictionary<string, object?>();
             var isAdmin = u.IsInRole(Roles.Admin);
-            foreach (var k in SettingsService.Public) d[k] = isAdmin || !SettingsService.AdminOnly.Contains(k) ? await s.Get(k) : "";
+            foreach (var k in SettingsService.Public)
+            {
+                var raw = isAdmin || !SettingsService.AdminOnly.Contains(k) ? await s.Get(k) : "";
+                d[k] = raw;
+            }
             d["hasWebhook"] = (await s.Get("webhook_url")).Trim().Length > 0;
             d["hasSharePass"] = (await s.Get("share_pass")).Length > 0;
             d["hasMqttPass"] = (await s.Get("mqtt_pass")).Length > 0;

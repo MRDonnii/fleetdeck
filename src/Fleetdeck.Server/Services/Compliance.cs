@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Fleetdeck.Server.Data;
@@ -13,6 +14,9 @@ public sealed record ComplianceSummary(int Total, int Ok, int Missing, int Faile
 /// <summary>Sammenligner maskinens inventar med profilen og opretter jobs for det der mangler.</summary>
 public sealed partial class ComplianceService(AppDb db, JobService jobs)
 {
+    private static readonly ConcurrentDictionary<string, Regex> DetectRegexCache = new(StringComparer.Ordinal);
+    private sealed record LastJobRow(int Id, int PackageId, string Type, string Status, DateTime Created, DateTime? Finished);
+
     [GeneratedRegex("[^a-z0-9]")] private static partial Regex NonAlnum();
     private static string Norm(string? s) => NonAlnum().Replace((s ?? "").ToLowerInvariant(), "");
 
@@ -35,7 +39,8 @@ public sealed partial class ComplianceService(AppDb db, JobService jobs)
         {
             try
             {
-                var rx = new Regex(p.Detect, RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(200));
+                var rx = DetectRegexCache.GetOrAdd(p.Detect,
+                    static pattern => new Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.Compiled, TimeSpan.FromMilliseconds(200)));
                 return names.Any(n => rx.IsMatch(n));
             }
             catch (ArgumentException) { }
@@ -61,48 +66,133 @@ public sealed partial class ComplianceService(AppDb db, JobService jobs)
     {
         var m = await db.Machines.AsNoTracking().FirstOrDefaultAsync(x => x.Id == machineId);
         if (m?.ProfileId is null) return [];
-        var names = await db.Software.Where(s => s.MachineId == machineId).Select(s => s.Name).ToListAsync();
-        var wids = (await db.WingetIds.Where(w => w.MachineId == machineId).Select(w => w.Value).ToListAsync())
-            .Select(v => v.ToLowerInvariant()).ToHashSet();
-        var since = m.Enrolled ?? DateTime.MinValue;
-        var pkgs = (await db.ProfilePackages.Where(pp => pp.ProfileId == m.ProfileId).Include(pp => pp.Package)
-            .OrderBy(pp => pp.Package!.Name).ToListAsync())
-            .Where(pp => PackageTypes.Fits(pp.Package!.Type, m.Platform)).ToList();   // winget til Windows, apt/snap til Linux
-        // printere, der kræver driver: driverpakken hører med, selv om den ikke står på profilen
-        foreach (var drv in await Printers.PrinterService.DriverPackages(db, m))
-            if (PackageTypes.Fits(drv.Type, m.Platform) && pkgs.All(pp => pp.PackageId != drv.Id))
-                pkgs.Add(new ProfilePackage { ProfileId = m.ProfileId.Value, PackageId = drv.Id, Package = drv, Intent = Intents.Required });
-        var lastJobs = (await db.Jobs.Where(j => j.MachineId == machineId && j.PackageId != null && j.Created >= since)
-                .Select(j => new { j.Id, j.PackageId, j.Type, j.Status, j.Created, j.Finished }).ToListAsync())
-            .GroupBy(j => j.PackageId!.Value).ToDictionary(g => g.Key, g => g.OrderByDescending(j => j.Id).First());
-        // "Ryd op" sletter lykkede jobs efter 30 dage: den seneste lykkede (af)installation er gemt for sig (PackageOutcome), så
-        // et program ikke pludselig står som "mangler"/"til stede" og sættes i gang igen, bare fordi jobbet er væk
-        foreach (var o in await db.PackageOutcomes.AsNoTracking().Where(o => o.MachineId == machineId && o.Finished >= since).ToListAsync())
-            if (!lastJobs.TryGetValue(o.PackageId, out var lj) || o.Finished > lj.Created)
-                lastJobs[o.PackageId] = new { Id = o.JobId, PackageId = (int?)o.PackageId, o.Type, Status = JobStatus.Success, Created = o.Finished, Finished = (DateTime?)o.Finished };
+        return (await EvaluateBatch([m]))[machineId];
+    }
 
-        var hasInv = m.LastInventory is not null;
-        var result = new List<ComplianceItem>();
-        foreach (var pp in pkgs)
+    public async Task<Dictionary<int, List<ComplianceItem>>> EvaluateBatch(IReadOnlyList<Machine> machines)
+    {
+        var result = new Dictionary<int, List<ComplianceItem>>(machines.Count);
+        foreach (var m in machines) result[m.Id] = [];
+        var withProfile = machines.Where(m => m.ProfileId is not null).ToList();
+        if (withProfile.Count == 0) return result;
+
+        var machineIds = withProfile.Select(m => m.Id).Distinct().ToList();
+        var profileIds = withProfile.Select(m => m.ProfileId!.Value).Distinct().ToList();
+        var minSince = withProfile.Min(m => m.Enrolled ?? DateTime.MinValue);
+
+        var softwareByMachine = (await db.Software.AsNoTracking()
+                .Where(s => machineIds.Contains(s.MachineId))
+                .Select(s => new { s.MachineId, s.Name }).ToListAsync())
+            .GroupBy(s => s.MachineId)
+            .ToDictionary(g => g.Key, g => (IReadOnlyList<string>)g.Select(x => x.Name).ToList());
+
+        var widsByMachine = (await db.WingetIds.AsNoTracking()
+                .Where(w => machineIds.Contains(w.MachineId))
+                .Select(w => new { w.MachineId, w.Value }).ToListAsync())
+            .GroupBy(w => w.MachineId)
+            .ToDictionary(g => g.Key, g => (IReadOnlySet<string>)g.Select(x => x.Value.ToLowerInvariant()).ToHashSet());
+
+        var pkgsByProfile = (await db.ProfilePackages.AsNoTracking()
+                .Where(pp => profileIds.Contains(pp.ProfileId))
+                .Include(pp => pp.Package)
+                .OrderBy(pp => pp.Package!.Name).ToListAsync())
+            .GroupBy(pp => pp.ProfileId)
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        // printere, der kræver driver: batch-indlæs tildelinger, printere og driverpakker for alle maskiner samlet
+        var ownPrinters = (await db.PrinterAssignments.AsNoTracking()
+                .Where(a => a.MachineId != null && machineIds.Contains(a.MachineId.Value)).ToListAsync())
+            .GroupBy(a => a.MachineId!.Value)
+            .ToDictionary(g => g.Key, g => g.ToList());
+        var profPrinters = (await db.PrinterAssignments.AsNoTracking()
+                .Where(a => a.ProfileId != null && profileIds.Contains(a.ProfileId.Value)).ToListAsync())
+            .GroupBy(a => a.ProfileId!.Value)
+            .ToDictionary(g => g.Key, g => g.ToList());
+        var printerIds = ownPrinters.Values.SelectMany(x => x).Concat(profPrinters.Values.SelectMany(x => x))
+            .Select(a => a.PrinterId).Distinct().ToList();
+        var printers = printerIds.Count == 0 ? []
+            : await db.Printers.AsNoTracking().Where(p => printerIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id);
+        var driverPkgIds = printers.Values.Where(p => p.NeedsDriver && p.DriverPackageId is not null)
+            .Select(p => p.DriverPackageId!.Value).Distinct().ToList();
+        var driverPkgs = driverPkgIds.Count == 0 ? []
+            : await db.Packages.AsNoTracking().Where(p => driverPkgIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id);
+
+        var jobsByMachine = (await db.Jobs.AsNoTracking()
+                .Where(j => machineIds.Contains(j.MachineId) && j.PackageId != null && j.Created >= minSince)
+                .Select(j => new { j.MachineId, j.Id, PackageId = j.PackageId!.Value, j.Type, j.Status, j.Created, j.Finished })
+                .ToListAsync())
+            .GroupBy(j => j.MachineId)
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        var outcomesByMachine = (await db.PackageOutcomes.AsNoTracking()
+                .Where(o => machineIds.Contains(o.MachineId) && o.Finished >= minSince)
+                .ToListAsync())
+            .GroupBy(o => o.MachineId)
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        foreach (var m in withProfile)
         {
-            var p = pp.Package!;
-            lastJobs.TryGetValue(p.Id, out var last);
-            bool? installed = hasInv ? IsInstalled(p, names, wids) : null;
-            // et lykket installationsjob tæller kun, til inventaret er nyere: er programmet væk i et inventar indsamlet
-            // efter jobbet blev færdigt (fx afinstalleret af brugeren), mangler det igen
-            if (installed == false && last is { Type: JobTypes.Install, Status: JobStatus.Success } && !(m.LastInventory > last.Finished)) installed = true;
-            // og omvendt: et lykket afinstallationsjob tæller kun, til et nyere inventar ser programmet igen
-            if (installed == true && pp.Intent == Intents.Uninstall && last is { Type: JobTypes.Uninstall, Status: JobStatus.Success } && !(m.LastInventory > last.Finished)) installed = false;
-            var failed = last?.Status == JobStatus.Failed;
-            string state = last is not null && JobStatus.Active.Contains(last.Status) ? "pending"
-                : pp.Intent switch
+            var pid = m.ProfileId!.Value;
+            var since = m.Enrolled ?? DateTime.MinValue;
+            var names = softwareByMachine.GetValueOrDefault(m.Id) ?? [];
+            var wids = widsByMachine.GetValueOrDefault(m.Id) ?? (IReadOnlySet<string>)new HashSet<string>();
+            var pkgs = (pkgsByProfile.GetValueOrDefault(pid) ?? [])
+                .Where(pp => PackageTypes.Fits(pp.Package!.Type, m.Platform)).ToList();   // winget til Windows, apt/snap til Linux
+
+            // printere, der kræver driver: driverpakken hører med, selv om den ikke står på profilen
+            if (printers.Count > 0)
+            {
+                var resolved = Printers.PrinterService.Resolve(
+                    ownPrinters.GetValueOrDefault(m.Id) ?? [],
+                    profPrinters.GetValueOrDefault(pid) ?? [],
+                    printers);
+                foreach (var dpid in resolved.Where(x => x.Printer.NeedsDriver && x.Printer.DriverPackageId is not null)
+                    .Select(x => x.Printer.DriverPackageId!.Value).Distinct())
                 {
-                    Intents.Required => installed switch { true => "ok", null => "unknown", _ => failed ? "failed" : "missing" },
-                    Intents.Uninstall => installed switch { false => "ok", null => "unknown", _ => failed ? "failed" : "present" },
-                    _ => installed switch { true => "installed", null => "unknown", _ => "available" },
-                };
-            result.Add(new ComplianceItem(p.Id, p.Name, p.Type, p.Category, pp.Intent, state, installed,
-                last is null ? null : new JobBrief(last.Id, last.Type, last.Status, last.Created, last.Finished)));
+                    if (driverPkgs.TryGetValue(dpid, out var drv) && PackageTypes.Fits(drv.Type, m.Platform) && pkgs.All(pp => pp.PackageId != drv.Id))
+                        pkgs.Add(new ProfilePackage { ProfileId = pid, PackageId = drv.Id, Package = drv, Intent = Intents.Required });
+                }
+            }
+
+            var lastJobs = (jobsByMachine.GetValueOrDefault(m.Id) ?? [])
+                .Where(j => j.Created >= since)
+                .GroupBy(j => j.PackageId)
+                .ToDictionary(g => g.Key, g =>
+                {
+                    var j = g.OrderByDescending(x => x.Id).First();
+                    return new LastJobRow(j.Id, j.PackageId, j.Type, j.Status, j.Created, j.Finished);
+                });
+
+            // "Ryd op" sletter lykkede jobs efter 30 dage: den seneste lykkede (af)installation er gemt for sig (PackageOutcome), så
+            // et program ikke pludselig står som "mangler"/"til stede" og sættes i gang igen, bare fordi jobbet er væk
+            foreach (var o in (outcomesByMachine.GetValueOrDefault(m.Id) ?? []).Where(o => o.Finished >= since))
+                if (!lastJobs.TryGetValue(o.PackageId, out var lj) || o.Finished > lj.Created)
+                    lastJobs[o.PackageId] = new LastJobRow(o.JobId, o.PackageId, o.Type, JobStatus.Success, o.Finished, o.Finished);
+
+            var hasInv = m.LastInventory is not null;
+            var items = new List<ComplianceItem>(pkgs.Count);
+            foreach (var pp in pkgs)
+            {
+                var p = pp.Package!;
+                lastJobs.TryGetValue(p.Id, out var last);
+                bool? installed = hasInv ? IsInstalled(p, names, wids) : null;
+                // et lykket installationsjob tæller kun, til inventaret er nyere: er programmet væk i et inventar indsamlet
+                // efter jobbet blev færdigt (fx afinstalleret af brugeren), mangler det igen
+                if (installed == false && last is { Type: JobTypes.Install, Status: JobStatus.Success } && !(m.LastInventory > last.Finished)) installed = true;
+                // og omvendt: et lykket afinstallationsjob tæller kun, til et nyere inventar ser programmet igen
+                if (installed == true && pp.Intent == Intents.Uninstall && last is { Type: JobTypes.Uninstall, Status: JobStatus.Success } && !(m.LastInventory > last.Finished)) installed = false;
+                var failed = last?.Status == JobStatus.Failed;
+                string state = last is not null && JobStatus.Active.Contains(last.Status) ? "pending"
+                    : pp.Intent switch
+                    {
+                        Intents.Required => installed switch { true => "ok", null => "unknown", _ => failed ? "failed" : "missing" },
+                        Intents.Uninstall => installed switch { false => "ok", null => "unknown", _ => failed ? "failed" : "present" },
+                        _ => installed switch { true => "installed", null => "unknown", _ => "available" },
+                    };
+                items.Add(new ComplianceItem(p.Id, p.Name, p.Type, p.Category, pp.Intent, state, installed,
+                    last is null ? null : new JobBrief(last.Id, last.Type, last.Status, last.Created, last.Finished)));
+            }
+            result[m.Id] = items;
         }
         return result;
     }

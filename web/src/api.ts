@@ -76,6 +76,12 @@ const subscribeProgress = (f: () => void) => { progressSubs.add(f); return () =>
 /** Hvornår job-listens værdi for et job sidst ændrede sig (så en ældre live-værdi ikke hænger fast efter et udfald). */
 const apiSeen = new Map<number, { key: string; at: number }>();
 
+/** Rydder in-memory caches ved logout / sessionsudløb. */
+export function clearApiCaches() {
+  progressMap.clear();
+  apiSeen.clear();
+}
+
 /** Seneste fremdrift for et job: den nyeste af live fra serveren og job-listen (se jobProgress.ts). */
 export function useJobProgress(id: number, progress: number | null | undefined, step: string | undefined, stepSince?: string | null): LiveProgress {
   const live = useSyncExternalStore(subscribeProgress, () => progressMap.get(id));

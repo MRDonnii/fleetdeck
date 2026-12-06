@@ -411,7 +411,7 @@ public static class MdmEndpoints
             return Page($"Apple-styring til {name}",
                 "Tryk på knappen på den iPad, der skal tilmeldes. Åbn derefter Indstillinger → Profil hentet → Installér. Bagefter: Indstillinger → Generelt → VPN og enhedsadministration.",
                 "Hent profil", 200);
-        }).AllowAnonymous();
+        }).AllowAnonymous().RequireRateLimiting("public");
 
         app.MapPost("/enroll/{token}", async (string token, HttpContext ctx, MdmService svc, AppDb db, AuditService audit) =>
         {
@@ -422,7 +422,7 @@ public static class MdmEndpoints
             await db.SaveChangesAsync();
             await audit.Log("iPad", "apple_mdm.profile", $"iPad {t.IpadId}: tilmeldingsprofil hentet ({t.Fetches}. gang)");
             return Results.File(Encoding.UTF8.GetBytes(xml), "application/x-apple-aspen-config", $"Fleetdeck-{t.IpadId}.mobileconfig");
-        }).AllowAnonymous();
+        }).AllowAnonymous().RequireRateLimiting("public");
 
         // ------------------------------------------------------------------ pr. iPad (forældre med rettigheder + administratorer)
         fam.MapGet("", async (int id, bool? ddm, ClaimsPrincipal u, AppDb db, MdmSettings ms, MdmService svc, CancellationToken ct) =>

@@ -302,11 +302,12 @@ function SnapshotsPanel({ machineId, snaps, settings, isAdmin, onCompare }: {
     try {
       const d = await get<{ snapshot: BiosSnapshotMeta; items: BiosSettingItem[] }>(`/api/bios/snapshots/${id}`);
       const blob = new Blob([JSON.stringify(d, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
+      a.href = url;
       a.download = `bios-indstillinger-${d.snapshot.biosVersion ?? 'ukendt'}-${d.snapshot.takenAt.slice(0, 10)}.json`;
       a.click();
-      URL.revokeObjectURL(a.href);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (e) { notifyErr(e); }
   };
   if (!settings && !snaps.length) return null;
@@ -463,7 +464,7 @@ function UpdateWizard({ m, b, u: initial, onClose, onCompare }: { m: MachineDeta
       setStartErr(`Fleetdeck kender nu en anden version (${u.target}). Bekræft den, hvis du vil fortsætte.`);
     } else if (u.package?.state === 'ready' && !busy) start(true);
     else if (u.package?.state === 'failed') { setWaitPkg(false); setStartErr(u.package.error ?? 'Pakken kunne ikke hentes.'); }
-  });
+  }, [waitPkg, u.target, u.package?.state, u.package?.error, busy, when, m.id, refetch]);
 
   // trin 4: genstart nu, når kapslen ligger klar (brugerens valg)
   const rebooted = useRef(false);
@@ -806,7 +807,7 @@ function UsbWizard({ m, b, status, onClose }: { m: MachineDetail; b: MachineBios
     if (step !== 2 || !s || activeJob(s.listJob)) return;
     if (!s.baseline && scans.current === 0) { scans.current = 1; scan(); }
     else if (s.baseline && scans.current === 1) { scans.current = 2; scan(); }
-  });
+  }, [step, s, sid, refetch]);
   const waiting = activeJob(s?.listJob);
   const disks = s?.disks ?? [];
   const chosen = disks.find((d) => d.id === pick) ?? null;

@@ -188,9 +188,11 @@ export function BackupPanel() {
   const [create, setCreate] = useState<{ pw: string; pw2: string; useStored: boolean; kits: boolean; ipad: boolean } | null>(null);
   const [restoreFile, setRestoreFile] = useState<BackupFile | null>(null);
   const wait = useRestartWait();
+  const dirty = useRef(false);
   const schedKey = b ? JSON.stringify(b.schedule) : '';
-  useEffect(() => { if (schedKey) setF({ ...(JSON.parse(schedKey) as BackupSchedule), password: '' }); }, [schedKey]);
+  useEffect(() => { if (schedKey && !dirty.current) setF({ ...(JSON.parse(schedKey) as BackupSchedule), password: '' }); }, [schedKey]);
   if (!b || !f) return <Loading />;
+  const patch = (p: Partial<BackupSchedule & { password: string }>) => { dirty.current = true; setF((x) => x && { ...x, ...p }); };
   const refresh = () => qc.invalidateQueries({ queryKey: ['backup'] }).then(() => qc.invalidateQueries({ queryKey: ['backup-alert'] }));
   const run = async (key: string, fn: () => Promise<unknown>, ok?: string) => {
     setBusy(key);
@@ -198,6 +200,7 @@ export function BackupPanel() {
   };
   const saveSchedule = (password: string | null) => run('save', async () => {
     await put('/api/backup/schedule', { ...f, password });
+    dirty.current = false;
     setF((x) => x && { ...x, password: '' });
   }, password === '' ? 'Adgangskoden er fjernet' : 'Gemt');
   const st = b.status;
@@ -229,7 +232,7 @@ export function BackupPanel() {
         </Text>
       </Panel>
 
-      <Panel title="Automatisk backup" right={<Switch label="Til" checked={f.enabled} onChange={(e) => setF({ ...f, enabled: e.currentTarget.checked })} />}>
+      <Panel title="Automatisk backup" right={<Switch label="Til" checked={f.enabled} onChange={(e) => patch({ enabled: e.currentTarget.checked })} />}>
         <Stack gap="sm">
           <Text size="sm">
             Seneste vellykkede: <b>{st.lastOk ? `${fmt(st.lastOk)} (${ago(st.lastOk)})` : 'ingen endnu'}</b>
@@ -237,19 +240,19 @@ export function BackupPanel() {
           </Text>
           {st.lastError && <Text size="sm" c="red">Seneste forsøg fejlede: {st.lastError}</Text>}
           <SimpleGrid cols={{ base: 1, sm: 3 }}>
-            <NumberInput label="Tidspunkt (kl.)" description="Serverens tid" min={0} max={23} value={f.hour} onChange={(v) => setF({ ...f, hour: Number(v) || 0 })} />
-            <NumberInput label="Behold" description="De nyeste N automatiske" min={1} max={100} value={f.keep} onChange={(v) => setF({ ...f, keep: Number(v) || 1 })} />
-            <TextInput label="Mappe i datamappen" description={`${b.dataDir}/…`} value={f.dir} onChange={(e) => setF({ ...f, dir: e.currentTarget.value })} />
+            <NumberInput label="Tidspunkt (kl.)" description="Serverens tid" min={0} max={23} value={f.hour} onChange={(v) => patch({ hour: Number(v) || 0 })} />
+            <NumberInput label="Behold" description="De nyeste N automatiske" min={1} max={100} value={f.keep} onChange={(v) => patch({ keep: Number(v) || 1 })} />
+            <TextInput label="Mappe i datamappen" description={`${b.dataDir}/…`} value={f.dir} onChange={(e) => patch({ dir: e.currentTarget.value })} />
           </SimpleGrid>
           <TextInput label="Ekstra kopi til (valgfri)" description="Fuld sti, fx et share eller en USB-disk monteret i containeren. Samme antal gemmes dér." placeholder="/mnt/backup/fleetdeck"
-            value={f.extraPath} onChange={(e) => setF({ ...f, extraPath: e.currentTarget.value })} />
+            value={f.extraPath} onChange={(e) => patch({ extraPath: e.currentTarget.value })} />
           <Group gap="lg">
-            <Checkbox label={`Gendannelsessæt (${bytes(b.sizes.kits)})`} checked={f.includeKits} onChange={(e) => setF({ ...f, includeKits: e.currentTarget.checked })} />
-            <Checkbox label={`iPad-backups (${bytes(b.sizes.ipad)})`} checked={f.includeIpad} onChange={(e) => setF({ ...f, includeIpad: e.currentTarget.checked })} />
+            <Checkbox label={`Gendannelsessæt (${bytes(b.sizes.kits)})`} checked={f.includeKits} onChange={(e) => patch({ includeKits: e.currentTarget.checked })} />
+            <Checkbox label={`iPad-backups (${bytes(b.sizes.ipad)})`} checked={f.includeIpad} onChange={(e) => patch({ includeIpad: e.currentTarget.checked })} />
           </Group>
           <Group align="flex-end" gap="xs">
             <PasswordInput style={{ flex: 1 }} label="Backup-adgangskode" description={`Mindst ${b.minPassword} tegn`} placeholder={b.schedule.hasPassword ? '(gemt – skriv en ny for at skifte)' : 'Vælg en adgangskode'}
-              value={f.password} onChange={(e) => setF({ ...f, password: e.currentTarget.value })} autoComplete="new-password" />
+              value={f.password} onChange={(e) => patch({ password: e.currentTarget.value })} autoComplete="new-password" />
             {b.schedule.hasPassword && <Button variant="subtle" color="red" onClick={() => saveSchedule('')}>Fjern</Button>}
           </Group>
           {b.schedule.hasPassword

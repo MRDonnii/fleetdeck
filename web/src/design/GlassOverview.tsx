@@ -28,6 +28,9 @@ const clockOf = (t: number) => new Date(t).toLocaleTimeString('da-DK', { hour: '
 
 /** Målingerne de seneste 12 timer. Agenten måler hvert 5. minut, så svaret genbruges i 5 minutter, også når siden ellers henter alt igen. */
 const kept = new Map<number, { at: number; rows: Metric[] }>();
+export function clearOverviewCache() {
+  kept.clear();
+}
 function useMetrics(id: number | undefined) {
   return useQuery<Metric[]>({
     queryKey: ['overview-metrics', id], enabled: id !== undefined, refetchInterval: 5 * 60_000,

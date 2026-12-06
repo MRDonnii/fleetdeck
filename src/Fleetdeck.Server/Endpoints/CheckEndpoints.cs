@@ -143,8 +143,8 @@ public static class CheckEndpoints
             await live.Changed("checks");
             return Results.Ok(new { ok = true });
         }
-        app.MapGet("/api/push/{token}", Push).AllowAnonymous();
-        app.MapPost("/api/push/{token}", Push).AllowAnonymous();
+        app.MapGet("/api/push/{token}", Push).AllowAnonymous().RequireRateLimiting("public");
+        app.MapPost("/api/push/{token}", Push).AllowAnonymous().RequireRateLimiting("public");
     }
 
     private static string? Fill(ServiceCheck c, CheckInput i)

@@ -115,7 +115,8 @@ public static class BackupEndpoints
         first.MapGet("", async (AppDb db) => Results.Ok(new { available = !await db.Users.AnyAsync(), confirmWord = ConfirmWord }));
         first.MapPost("/upload", async (HttpContext ctx, SelfBackupService b, AppDb db) =>
             await db.Users.AnyAsync() ? AlreadySetUp() : await Upload(ctx, b))
-            .DisableAntiforgery().WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(MaxUpload));
+            .DisableAntiforgery().WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(MaxUpload))
+            .RequireRateLimiting("first-run-upload");
         first.MapPost("/uploads/{id}/restore", async (string id, BackupRestoreRequest r, SelfBackupService b, AppDb db, AuditService audit) =>
         {
             if (await db.Users.AnyAsync()) return AlreadySetUp();

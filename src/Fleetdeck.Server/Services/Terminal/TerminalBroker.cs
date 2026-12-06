@@ -131,6 +131,7 @@ public sealed class TerminalBroker(IServiceScopeFactory scopes, TerminalGate gat
         foreach (var s in _sessions.Values)
         {
             if (!users.TryGetValue(s.UserId, out var u) || u.SecurityStamp != s.Stamp || u.Role != Roles.Admin) Close(s, "Du er ikke længere logget ind.");
+            else if (!s.IsLiveLog && gate.State(s.UnlockToken, u) != UnlockState.Active) Close(s, "Terminalen er låst.");
             else if (s.IsLiveLog && Now - s.Created > LiveLogPolicy.MaxLifetime) Close(s, "Live-loggen stopper efter 30 minutter. Tryk Live igen for at fortsætte.");
             else if (s.IsLiveLog && s.TicketUsed == 1 && Now - s.LastInput > LiveLogPolicy.HeartbeatTimeout) Close(s, "Stoppet, fordi siden er lukket eller skjult.");
             else if (Now - s.LastInput > IdleLimit) Close(s, "Lukket efter 15 minutter uden brug.");

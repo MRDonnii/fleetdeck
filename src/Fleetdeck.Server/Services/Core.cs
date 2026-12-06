@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using Fleetdeck.Server.Data;
@@ -60,7 +61,7 @@ public sealed class Paths
     public string Pxe => Path.Combine(WinSetup, "PXE");
 }
 
-public sealed class SettingsService(AppDb db)
+public sealed class SettingsService(AppDb db, IDataProtectionProvider? dp = null)
 {
     public static readonly Dictionary<string, string> Defaults = new()
     {
@@ -95,17 +96,31 @@ public sealed class SettingsService(AppDb db)
     /// <summary>Indstillinger i <see cref="Public"/>, som kun administratorer ser (en webhook-adresse bærer ofte et token).</summary>
     public static readonly string[] AdminOnly = ["webhook_url"];
 
+    private static readonly HashSet<string> SecretKeys = ["webhook_url", "share_pass", "mqtt_pass"];
+    private const string SecretPurpose = "Fleetdeck.Settings.Secret";
+
     public async Task<string> Get(string key)
     {
         var s = await db.Settings.AsNoTracking().FirstOrDefaultAsync(x => x.Key == key);
-        return s?.Value ?? Defaults.GetValueOrDefault(key, "");
+        var val = s?.Value ?? Defaults.GetValueOrDefault(key, "");
+        if (SecretKeys.Contains(key) && dp is not null && !string.IsNullOrEmpty(val))
+        {
+            try { return dp.CreateProtector(SecretPurpose).Unprotect(val); }
+            catch (CryptographicException) { return val; }
+        }
+        return val;
     }
     public async Task<double> GetNum(string key, double fallback)
         => double.TryParse(await Get(key), System.Globalization.CultureInfo.InvariantCulture, out var v) ? v : fallback;
     public async Task Set(string key, string value)
     {
+        var valToStore = value;
+        if (SecretKeys.Contains(key) && dp is not null && !string.IsNullOrEmpty(value))
+        {
+            valToStore = dp.CreateProtector(SecretPurpose).Protect(value);
+        }
         var s = await db.Settings.FindAsync(key);
-        if (s is null) db.Settings.Add(new Setting { Key = key, Value = value }); else s.Value = value;
+        if (s is null) db.Settings.Add(new Setting { Key = key, Value = valToStore }); else s.Value = valToStore;
         await db.SaveChangesAsync();
     }
     public async Task<int?> DefaultProfileId() => int.TryParse(await Get("default_profile_id"), out var v) ? v : null;

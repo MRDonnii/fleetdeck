@@ -1,11 +1,11 @@
 import { NavLink as RouterLink, Route, Routes, useLocation, useNavigate } from 'react-router';
 import {
-  ActionIcon, AppShell, Avatar, Badge, Box, type BoxProps, Button, Group, Kbd, Menu, Modal, PasswordInput, ScrollArea, Stack, Text, Tooltip, UnstyledButton, useComputedColorScheme, useMantineColorScheme,
+  ActionIcon, Alert, AppShell, Avatar, Badge, Box, type BoxProps, Button, Group, Kbd, Menu, Modal, PasswordInput, ScrollArea, Stack, Text, Tooltip, UnstyledButton, useComputedColorScheme, useMantineColorScheme,
 } from '@mantine/core';
 import { useDisclosure, useHotkeys, useMediaQuery } from '@mantine/hooks';
 import { Spotlight, spotlight, type SpotlightActionData } from '@mantine/spotlight';
 import { modals } from '@mantine/modals';
-import { useEffect, useRef, useState, type ComponentType, type ReactElement, Suspense, lazy } from 'react';
+import { Component, useEffect, useRef, useState, type ComponentType, type ReactElement, type ReactNode, Suspense, lazy } from 'react';
 import {
   IconActivityHeartbeat, IconAdjustments, IconApps, IconBox, IconCheck, IconClipboardList, IconCode, IconDeviceDesktop, IconDownload, IconLayoutDashboard,
   IconChevronDown, IconChevronRight, IconChevronsLeft, IconChevronsRight, IconDots, IconHeartRateMonitor, IconLayoutNavbar, IconLayoutSidebar, IconListCheck, IconLogout, IconMessages, IconMoon, IconNetwork, IconPalette, IconUsb, IconPlus, IconSearch,
@@ -53,6 +53,25 @@ import {
 
 // Terminalen (xterm) hentes først, når siden åbnes
 const TerminalPage = lazy(() => import('./pages/Terminal').then((m) => ({ default: m.TerminalPage })));
+
+class ErrorBoundary extends Component<{ children: ReactNode; resetKey: string }, { error: Error | null }> {
+  state: { error: Error | null } = { error: null };
+  static getDerivedStateFromError(error: Error) { return { error }; }
+  componentDidUpdate(prev: { resetKey: string }) {
+    if (prev.resetKey !== this.props.resetKey && this.state.error) this.setState({ error: null });
+  }
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <Alert color="red" variant="light" title="Noget gik galt på denne side" icon={<IconAlertOctagon size={18} />}>
+        <Stack gap="sm" align="flex-start">
+          <Text size="sm">{this.state.error.message || 'Ukendt fejl'}</Text>
+          <Button size="xs" variant="default" onClick={() => this.setState({ error: null })}>Prøv igen</Button>
+        </Stack>
+      </Alert>
+    );
+  }
+}
 
 type Icon = ComponentType<{ size?: number; stroke?: number; className?: string }>;
 type Nav = NavPage<Icon>;
@@ -484,37 +503,39 @@ function StaffApp() {
           </ScrollArea>
         )}
         {isAdmin && <BackupAlertBanner />}
-        <Routes>
-          <Route path="/" element={<DashboardPage onAdd={openEnroll} />} />
-          <Route path="/maskiner" element={<MachinesPage />} />
-          <Route path="/maskiner/:id/:tab?" element={<MachinePage />} />
-          <Route path="/opdateringer" element={<UpdatesPage />} />
-          <Route path="/helbred" element={<HealthPage />} />
-          <Route path="/haendelser" element={<EventsPage />} />
-          <Route path="/pakker" element={<PackagesPage />} />
-          <Route path="/profiler" element={<ProfilesPage />} />
-          <Route path="/profiler/:id" element={<ProfilePage />} />
-          <Route path="/printere" element={<PrintersPage />} />
-          <Route path="/apps" element={<AppsPage />} />
-          <Route path="/servere" element={<ServersPage />} />
-          <Route path="/udrulning" element={<DeployPage />} />
-          <Route path="/esp" element={<EspPage />} />
-          <Route path="/overvaagning" element={<MonitoringPage />} />
-          {DEVICE_ORDER.map((t) => [
-            <Route key={t} path={DEVICES[t].path} element={<IpadsPage type={t} />} />,
-            <Route key={`${t}-id`} path={`${DEVICES[t].path}/:id/:tab?`} element={<IpadPage />} />,
-          ])}
-          <Route path="/terminal" element={<Suspense fallback={null}><TerminalPage /></Suspense>} />
-          <Route path="/beskeder/:id?" element={<HelpdeskPage />} />
-          <Route path="/jobs" element={<JobsPage />} />
-          <Route path="/scripts" element={<ScriptsPage />} />
-          <Route path="/winsetup" element={<WinSetupPage />} />
-          <Route path="/debloat" element={<DebloatPage />} />
-          <Route path="/log" element={<AuditPage />} />
-          <Route path="/rapporter" element={<ReportsPage />} />
-          <Route path="/indstillinger" element={<SettingsPage />} />
-          <Route path="*" element={<DashboardPage onAdd={openEnroll} />} />
-        </Routes>
+        <ErrorBoundary resetKey={loc.pathname}>
+          <Routes>
+            <Route path="/" element={<DashboardPage onAdd={openEnroll} />} />
+            <Route path="/maskiner" element={<MachinesPage />} />
+            <Route path="/maskiner/:id/:tab?" element={<MachinePage />} />
+            <Route path="/opdateringer" element={<UpdatesPage />} />
+            <Route path="/helbred" element={<HealthPage />} />
+            <Route path="/haendelser" element={<EventsPage />} />
+            <Route path="/pakker" element={<PackagesPage />} />
+            <Route path="/profiler" element={<ProfilesPage />} />
+            <Route path="/profiler/:id" element={<ProfilePage />} />
+            <Route path="/printere" element={<PrintersPage />} />
+            <Route path="/apps" element={<AppsPage />} />
+            <Route path="/servere" element={<ServersPage />} />
+            <Route path="/udrulning" element={<DeployPage />} />
+            <Route path="/esp" element={<EspPage />} />
+            <Route path="/overvaagning" element={<MonitoringPage />} />
+            {DEVICE_ORDER.map((t) => [
+              <Route key={t} path={DEVICES[t].path} element={<IpadsPage type={t} />} />,
+              <Route key={`${t}-id`} path={`${DEVICES[t].path}/:id/:tab?`} element={<IpadPage />} />,
+            ])}
+            <Route path="/terminal" element={<Suspense fallback={null}><TerminalPage /></Suspense>} />
+            <Route path="/beskeder/:id?" element={<HelpdeskPage />} />
+            <Route path="/jobs" element={<JobsPage />} />
+            <Route path="/scripts" element={<ScriptsPage />} />
+            <Route path="/winsetup" element={<WinSetupPage />} />
+            <Route path="/debloat" element={<DebloatPage />} />
+            <Route path="/log" element={<AuditPage />} />
+            <Route path="/rapporter" element={<ReportsPage />} />
+            <Route path="/indstillinger" element={<SettingsPage />} />
+            <Route path="*" element={<DashboardPage onAdd={openEnroll} />} />
+          </Routes>
+        </ErrorBoundary>
       </AppShell.Main>
       {!embed && (
         <nav className="fd-tabbar">

@@ -343,7 +343,7 @@ export function IpadPage() {
             {tabs.includes('apple') && <Tabs.Panel value="apple" pt="md"><MdmIpadTab id={r.id} name={r.name} kind={r.kind} /></Tabs.Panel>}
             {tabs.includes('tjekliste') && <Tabs.Panel value="tjekliste" pt="md"><Stack gap="lg"><WatchAlert r={r} can={can} /><WatchPanel r={r} can={can} /><SetupChecklist r={r} d={d} can={can} /></Stack></Tabs.Panel>}
             {tabs.includes('opsaetning') && <Tabs.Panel value="opsaetning" pt="md">
-              {t.ios ? <SetupTab r={r} d={d} can={can} admin={admin} /> : <LanSetupTab r={r} t={t} can={can} />}</Tabs.Panel>}
+              {t.ios ? <SetupTab key={r.id} r={r} d={d} can={can} admin={admin} /> : <LanSetupTab key={r.id} r={r} t={t} can={can} />}</Tabs.Panel>}
           </Tabs>
           {dirty && !ro && (
             <div className="fd-savebar">

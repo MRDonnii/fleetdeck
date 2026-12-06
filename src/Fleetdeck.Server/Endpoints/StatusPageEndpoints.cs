@@ -55,7 +55,7 @@ public static class StatusPageEndpoints
             var conf = await Load(s);
             if (!conf.Enabled || conf.Token.Length < 10 || !CryptographicEquals(token, conf.Token)) return Results.NotFound();
             return Results.Content(await Render(conf, db), "text/html; charset=utf-8");
-        }).AllowAnonymous();
+        }).AllowAnonymous().RequireRateLimiting("public");
     }
 
     private static bool CryptographicEquals(string a, string b) =>

@@ -85,13 +85,23 @@ public static class TrustedProxies
 
 /// <summary>
 /// Forwarded headers i to trin:
-/// 1) <c>X-Forwarded-Proto/-Host/-Prefix</c> som hidtil fra alle (understien bag Kontrolrum; filteret for den offentlige
-///    MDM-adresse kører før og afviser dem dér).
+/// 1) <c>X-Forwarded-Proto/-Host/-Prefix</c> kun fra loopback og private/Docker-netværk (understien bag Kontrolrum;
+///    eksterne klienter må ikke kunne spoofe IsHttps/Host).
 /// 2) <c>X-Forwarded-For</c> kun fra betroede proxyer – og der gås kun tilbage gennem kæden, så længe hvert led er betroet.
 ///    Listen kan ændres mens serveren kører.
 /// </summary>
 public static class ProxyHeaders
 {
+    private static readonly System.Net.IPNetwork[] LocalNetworks =
+    [
+        System.Net.IPNetwork.Parse("127.0.0.0/8"),
+        System.Net.IPNetwork.Parse("10.0.0.0/8"),
+        System.Net.IPNetwork.Parse("172.16.0.0/12"),
+        System.Net.IPNetwork.Parse("192.168.0.0/16"),
+        System.Net.IPNetwork.Parse("::1/128"),
+        System.Net.IPNetwork.Parse("fc00::/7"),
+    ];
+
     private sealed record Stage(TrustedProxies.Snapshot Snapshot, ForwardedHeadersMiddleware? Middleware);
 
     public static IApplicationBuilder UseProxyHeaders(this IApplicationBuilder app)
@@ -117,7 +127,8 @@ public static class ProxyHeaders
             return st.Middleware is null ? next(ctx) : st.Middleware.Invoke(ctx);
         };
         var first = new ForwardedHeadersOptions { ForwardedHeaders = ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost | ForwardedHeaders.XForwardedPrefix };
-        first.KnownIPNetworks.Clear(); first.KnownProxies.Clear();   // tomme lister = alle (som før)
+        first.KnownIPNetworks.Clear(); first.KnownProxies.Clear();
+        foreach (var n in LocalNetworks) first.KnownIPNetworks.Add(n);
         return new ForwardedHeadersMiddleware(forwardedFor, lf, Options.Create(first)).Invoke;
     }
 

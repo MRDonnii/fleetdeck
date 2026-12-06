@@ -1,7 +1,8 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Anchor, Button, Center, Checkbox, Paper, PasswordInput, Stack, Text, TextInput, Title, Group, ThemeIcon } from '@mantine/core';
 import { IconLayoutGrid } from '@tabler/icons-react';
-import { ApiError, get, post, queryClient, setForbiddenHandler, setUnauthorizedHandler } from './api';
+import { ApiError, clearApiCaches, get, post, queryClient, setForbiddenHandler, setUnauthorizedHandler } from './api';
+import { clearOverviewCache } from './design/GlassOverview';
 import { EnrollFlow } from './design/twofa';
 import type { Me } from './types';
 import { SetupWizard } from './pages/Setup';
@@ -27,14 +28,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (j !== last.current) { last.current = j; setMe(m); }
     return true;
   }).catch(() => { last.current = ''; setMe(null); return false; });
+  const clearSession = () => { queryClient.clear(); clearApiCaches(); clearOverviewCache(); last.current = ''; setMe(null); };
   useEffect(() => {
-    setUnauthorizedHandler(() => { queryClient.clear(); last.current = ''; setMe(null); });
+    setUnauthorizedHandler(clearSession);
     // 403 kan betyde, at totrinsbekræftelse er blevet påkrævet, mens siden var åben: tjek sessionen (højst hvert 10. sekund)
     setForbiddenHandler(() => { if (Date.now() - lastForbidden.current > 10_000) { lastForbidden.current = Date.now(); load(); } });
     load();
   }, []);
   if (me === undefined) return null;
-  const logout = async () => { await post('/api/auth/logout'); queryClient.clear(); last.current = ''; setMe(null); };
+  const logout = async () => { await post('/api/auth/logout'); clearSession(); };
   if (me === null) return <Login onDone={load} />;
   if (me.twoFactor?.mustEnroll) return <ForcedEnroll me={me} onDone={() => { queryClient.clear(); void load(); }} logout={logout} />;
   return <Ctx.Provider value={{ me, isAdmin: me.role === 'admin', logout, refresh: async () => { await load(); } }}>{children}</Ctx.Provider>;

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { Paper, SegmentedControl, Switch, useMantineColorScheme } from '@mantine/core';
 import { useSkin } from '../design/skin';
@@ -97,12 +97,13 @@ export function SettingsPage() {
   const tab = (params.get('fane') ?? 'generelt').replace(/^kontrolrum$/, 'programmer');
   const setTab = (t: string) => setParams({ fane: t }, { replace: true });
   const [pw, setPw] = useState({ current: '', next: '' });
-  useEffect(() => { if (s) setF(Object.fromEntries(Object.entries(s).filter(([, v]) => typeof v === 'string')) as Record<string, string>); }, [s]);
-  const save = useAction(() => put('/api/settings', f), 'Indstillingerne er gemt');
+  const dirty = useRef(false);
+  useEffect(() => { if (s && !dirty.current) setF(Object.fromEntries(Object.entries(s).filter(([, v]) => typeof v === 'string')) as Record<string, string>); }, [s]);
+  const save = useAction(async () => { await put('/api/settings', f); dirty.current = false; }, 'Indstillingerne er gemt');
   const test = useAction(() => post('/api/alerts/test-webhook'), 'Testbesked sendt');
   if (!s) return <Loading />;
   const ro = !isAdmin;
-  const set = (k: string, v: string) => setF((x) => ({ ...x, [k]: v }));
+  const set = (k: string, v: string) => { dirty.current = true; setF((x) => ({ ...x, [k]: v })); };
   const cmd = `irm "${s.server_url}/install.ps1?key=${s.enrollKey ?? '…'}" | iex`;
   const rotate = () => askRotateKey(qc);
   return (

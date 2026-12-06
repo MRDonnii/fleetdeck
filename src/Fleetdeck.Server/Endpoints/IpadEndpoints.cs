@@ -247,7 +247,7 @@ public static partial class IpadEndpoints
         });
 
         // kort adresse til at skrive i Safari på iPad'en
-        app.MapGet("/p/{token}", (string token) => token.Length < 16 ? Results.NotFound() : Results.Redirect($"/ipad-profil/{token}")).AllowAnonymous();
+        app.MapGet("/p/{token}", (string token) => token.Length < 16 ? Results.NotFound() : Results.Redirect($"/ipad-profil/{token}")).AllowAnonymous().RequireRateLimiting("public");
 
         app.MapGet("/ipad-profil/{token}", async (string token, AppDb db, FamilySettings fs, AuditService audit) =>
         {
@@ -258,7 +258,7 @@ public static partial class IpadEndpoints
             await audit.Log("iPad", "ipad.profile", p.Name);
             var bytes = System.Text.Encoding.UTF8.GetBytes(IpadProfile.Build(p, host));
             return Results.File(bytes, "application/x-apple-aspen-config", $"Fleetdeck-{p.Id}.mobileconfig");
-        }).AllowAnonymous();
+        }).AllowAnonymous().RequireRateLimiting("public");
 
         adm.MapPost("/ipads", async (IpadCreate c, AppDb db, AuditService audit, ClaimsPrincipal u, IpadEngine engine, Live live, LockedProfiles lp) =>
         {

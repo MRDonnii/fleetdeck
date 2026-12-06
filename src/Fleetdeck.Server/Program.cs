@@ -215,6 +215,12 @@ builder.Services.AddRateLimiter(o =>
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1) }));
     // "Anmod om adgang" (uden nøgle): få nye anmodninger pr. IP og et loft over, hvor ofte der spørges
     AccessRequestService.AddRateLimits(o);
+    o.AddPolicy("public", ctx => RateLimitPartition.GetFixedWindowLimiter(
+        "public|" + (ctx.Connection.RemoteIpAddress?.ToString() ?? "?"),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 60, Window = TimeSpan.FromMinutes(1) }));
+    o.AddPolicy("first-run-upload", ctx => RateLimitPartition.GetFixedWindowLimiter(
+        "first-run-upload|" + (ctx.Connection.RemoteIpAddress?.ToString() ?? "?"),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(10) }));
 });
 
 var app = builder.Build();

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Security;
 using System.Net.Sockets;
@@ -61,12 +62,67 @@ public static class Probe
     private static AgentCheckResult Ok(AgentCheck c, string msg, int? ms, DateTime? cert = null) =>
         new() { Id = c.Id, Up = true, Ms = ms, Message = msg, CertExpires = cert };
 
+    private static bool IsBlockedIp(IPAddress ip)
+    {
+        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+        if (IPAddress.IsLoopback(ip) || ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any)) return true;
+        if (ip.AddressFamily == AddressFamily.InterNetwork)
+        {
+            var b = ip.GetAddressBytes();
+            return b[0] == 169 && b[1] == 254;
+        }
+        return ip.IsIPv6LinkLocal;
+    }
+
+    private static async Task<IPAddress[]> ResolveAllowed(string host, CancellationToken ct)
+    {
+        host = host.Trim('[', ']');
+        if (IPAddress.TryParse(host, out var literal))
+        {
+            if (IsBlockedIp(literal)) throw new InvalidOperationException("Målet er en blokeret lokal adresse");
+            return [literal];
+        }
+        var ips = await System.Net.Dns.GetHostAddressesAsync(host, ct);
+        if (ips.Length == 0) throw new InvalidOperationException("Værtsnavnet giver ingen adresser");
+        if (ips.Any(IsBlockedIp)) throw new InvalidOperationException("Målet resolver til en blokeret lokal adresse");
+        return ips;
+    }
+
+    private static async Task<Socket> ConnectAllowed(string host, int port, CancellationToken ct)
+    {
+        var ips = await ResolveAllowed(host, ct);
+        Exception? last = null;
+        foreach (var ip in ips)
+        {
+            var sock = new Socket(ip.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+            try
+            {
+                await sock.ConnectAsync(new IPEndPoint(ip, port), ct);
+                return sock;
+            }
+            catch (Exception e) when (e is SocketException or OperationCanceledException && !ct.IsCancellationRequested)
+            {
+                sock.Dispose();
+                last = e;
+            }
+            catch
+            {
+                sock.Dispose();
+                throw;
+            }
+        }
+        throw last ?? new SocketException((int)SocketError.HostUnreachable);
+    }
+
     private static async Task<AgentCheckResult> Http(AgentCheck c, TimeSpan timeout, CancellationToken ct)
     {
+        if (!Uri.TryCreate(c.Target.Trim(), UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            return Fail(c, "Adressen skal begynde med http:// eller https://");
         DateTime? certEnd = null; string? certErr = null;
         using var handler = new SocketsHttpHandler
         {
-            AllowAutoRedirect = true, MaxAutomaticRedirections = 5, ConnectTimeout = timeout,
+            AllowAutoRedirect = false, ConnectTimeout = timeout,
+            ConnectCallback = async (ctx, token) => new NetworkStream(await ConnectAllowed(ctx.DnsEndPoint.Host, ctx.DnsEndPoint.Port, token), ownsSocket: true),
             SslOptions = new SslClientAuthenticationOptions
             {
                 RemoteCertificateValidationCallback = (_, cert, _, errors) =>
@@ -80,7 +136,7 @@ public static class Probe
         using var http = new HttpClient(handler) { Timeout = timeout };
         http.DefaultRequestHeaders.UserAgent.ParseAdd("Fleetdeck-Overvaagning/1.0");
         var sw = Stopwatch.StartNew();
-        using var res = await http.GetAsync(c.Target, HttpCompletionOption.ResponseHeadersRead, ct);
+        using var res = await http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, ct);
         var code = (int)res.StatusCode;
         var body = "";
         if (!string.IsNullOrEmpty(c.Keyword))
@@ -126,9 +182,8 @@ public static class Probe
             host = t[..i].Trim('[', ']');
         }
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct); cts.CancelAfter(timeout);
-        using var tcp = new TcpClient();
         var sw = Stopwatch.StartNew();
-        await tcp.ConnectAsync(host, port, cts.Token);
+        using var sock = await ConnectAllowed(host, port, cts.Token);
         return Ok(c, $"Port {port} er åben", (int)sw.ElapsedMilliseconds);
     }
 
