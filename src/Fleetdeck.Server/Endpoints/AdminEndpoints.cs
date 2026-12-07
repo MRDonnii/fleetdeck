@@ -669,10 +669,12 @@ public static partial class AdminEndpoints
                             ? $"{dev} bliver opdateret nu: {sys} og alle programmer. Åbne programmer kan blive lukket et øjeblik. Kræver opdateringerne en genstart, genstarter {devL} selv – op til {rounds} gange, til alt er installeret – og hver gang får du først en nedtælling på 5 minutter på skærmen, så du kan gemme dit arbejde."
                             : $"Programmerne på {devL} bliver opdateret nu. Åbne programmer kan blive lukket et øjeblik. {dev} genstarter ikke af sig selv.";
                         // beskyttede maskiner (og profiler med "aldrig automatisk") genstartes aldrig af "Opdatér alt"
-                        if (auto && AutoUpdateGuard.Blocked(m, m.Profile) is { } blockedWhy)
+                        if (auto && AutoUpdateGuard.Blocked(m, m.Profile) is not null)
                         {
-                            if (r.MachineIds.Count == 1) return Bad($"{m.Label}: {blockedWhy}. Brug Opdatér ud for den enkelte linje.");
-                            continue;
+                            if (r.MachineIds.Count > 1) continue;
+                            // Ved manuelt klik på én beskyttet maskine opdateres pakker/programmer direkte uden automatisk genstart
+                            auto = false;
+                            text = $"Programmerne på {devL} bliver opdateret nu. Åbne programmer kan blive lukket et øjeblik. {dev} genstarter ikke af sig selv.";
                         }
                         await jobs.Create(mid, JobTypes.Message, "Opdatér alt: besked på skærmen", new JobParams { Text = text, Notice = true }, RunAs.System, null, "manual", by, false);
                         if (auto)
