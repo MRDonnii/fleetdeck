@@ -149,7 +149,7 @@ export function ProfilePage() {
                   </Stack>
                 </Alert>
               )}
-              <Text size="sm" c="dimmed">Tænder pc'erne, opdaterer i fast rækkefølge (Windows-opdateringer → drivere → programmer → firmware sidst), genstarter og fortsætter i runder, til intet er tilbage – og sender én morgenrapport med det, der mangler. {rebootRuleText(f.updRebootNoWarning)}</Text>
+              <Text size="sm" c="dimmed">Tænder pc'erne (kun når "Tænd pc'er automatisk" er slået til under Indstillinger), opdaterer i fast rækkefølge (Windows-opdateringer → drivere → programmer → firmware sidst), genstarter og fortsætter i runder, til intet er tilbage – og sender én morgenrapport med det, der mangler. {rebootRuleText(f.updRebootNoWarning)}</Text>
               <Schedule f={f} k="maint" set={set} ro={ro} />
               <Stack gap={6}>
                 <Text size="sm" fw={500}>Opgaver</Text>
@@ -159,7 +159,7 @@ export function ProfilePage() {
                 ))}
               </Stack>
               <Select label="Bagefter" disabled={ro || f.maintMode === 'off'} data={MAINT_AFTER} value={f.maintAfter} onChange={(v) => set('maintAfter', v ?? 'none')} allowDeselect={false} />
-              <Switch disabled={ro || f.maintMode === 'off'} label="Tænd slukkede pc'er med Wake-on-LAN – kun når der er noget at installere" checked={f.maintWake} onChange={(e) => set('maintWake', e.currentTarget.checked)} />
+              <Switch disabled={ro || f.maintMode === 'off'} label="Tænd slukkede pc'er med Wake-on-LAN – kun når der er noget at installere" description={`Virker kun, når "Tænd pc'er automatisk" er slået til under Indstillinger.`} checked={f.maintWake} onChange={(e) => set('maintWake', e.currentTarget.checked)} />
               <Switch disabled={ro || f.maintMode === 'off'} label="Send morgenrapport (via beskeder under Indstillinger)" checked={f.maintReport} onChange={(e) => set('maintReport', e.currentTarget.checked)} />
               <Text size="xs" c="dimmed">Næste kørsel: {p.nextMaint ?? '–'}</Text>
             </Stack>

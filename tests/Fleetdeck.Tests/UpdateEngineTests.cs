@@ -486,6 +486,32 @@ public sealed class MaintenanceEngineTests : IDisposable
     }
 
     [Fact]
+    public async Task ASleepingPcIsOnlyWokenWhenAutoWakeIsSwitchedOn()
+    {
+        // standard: Fleetdeck tænder aldrig selv en pc – kørslen venter, til den bliver tændt (grunden står stadig i resuméet)
+        var settings = new SettingsService(_db);
+        Assert.False(await settings.AutoWakeEnabled());
+        var off = await Add(online: false);
+        off.Mac = "02:00:00:00:00:02";
+        off.HealthJson = Json.Ser(new HealthReport { Updates = new UpdateSummary { Pending = 2 } });
+        await _db.SaveChangesAsync();
+        var waiting = (await _maint.Start(off.Id, Plan, "p:silent", "planlægger"))!;
+        Assert.True(waiting.WasOffline);
+        Assert.False(waiting.WakeSent);
+        Assert.Contains("Windows-opdatering", waiting.Summary);
+
+        // slået til: samme situation sender Wake-on-LAN
+        await settings.Set(SettingsService.AutoWakeSetting, "1");
+        Assert.True(await settings.AutoWakeEnabled());
+        var other = await Add("Anden profil", online: false);
+        other.Mac = "02:00:00:00:00:03";
+        other.HealthJson = Json.Ser(new HealthReport { Updates = new UpdateSummary { Pending = 2 } });
+        await _db.SaveChangesAsync();
+        var woken = (await _maint.Start(other.Id, Plan, "p:silent", "planlægger"))!;
+        Assert.True(woken.WakeSent);
+    }
+
+    [Fact]
     public async Task AStagedBiosIsNeverInstalledByAShutdownAndAnAutomaticWake()
     {
         // slukket pc med klar BIOS: motoren tænder den ikke (en kold opstart installerer også kapslen / Lenovos flash)

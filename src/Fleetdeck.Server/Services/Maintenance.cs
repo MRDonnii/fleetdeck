@@ -175,7 +175,8 @@ public sealed partial class MaintenanceService(AppDb db, JobService jobs, Settin
                 reasons.Clear();
                 reasons.Add(BiosNoWakeWhy);
             }
-            else if (plan.Wake && reasons.Count > 0) run.WakeSent = await WakeOnLan.Send(m.Mac, m.Ip);
+            // og kun, når "Tænd pc'er automatisk" er slået til – ellers venter kørslen, til pc'en bliver tændt
+            else if (plan.Wake && reasons.Count > 0 && await settings.AutoWakeEnabled()) run.WakeSent = await WakeOnLan.Send(m.Mac, m.Ip);
             run.Summary = reasons.Count > 0 ? string.Join(", ", reasons) : "";
         }
         // kørslen og dens første skridt gemmes samlet (ingen mellemtilstand, som baggrunden kan nå at føre videre)

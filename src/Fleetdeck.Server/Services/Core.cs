@@ -70,6 +70,8 @@ public sealed class SettingsService(AppDb db, IDataProtectionProvider? dp = null
         ["enroll_key"] = "", ["webhook_url"] = "", ["alert_offline_enabled"] = "0", ["alert_offline_days"] = "1", ["alert_disk_pct"] = "10",
         ["alert_cpu_temp"] = "90", ["alert_disk_temp"] = "70", ["alert_backup_days"] = "7", ["alert_battery_pct"] = "60",
         ["pxe_http"] = "", ["pxe_default_user"] = "",
+        // tænd slukkede pc'er (Wake-on-LAN/Intel AMT), når der venter jobs eller planlagt vedligehold: fra som standard – kun når brugeren selv trykker Tænd
+        [AutoWakeSetting] = "0",
         ["default_extensions"] = "diskhelbred,fjernskrivebord",
         ["mqtt_host"] = "", ["mqtt_port"] = "1883", ["mqtt_user"] = "", ["mqtt_pass"] = "", ["mqtt_prefix"] = "homeassistant",
         // tillid mellem agent og server (docs/sikkerhed-agent.md): off | sign | enforce; global nøgle til/fra; fastlåst TLS-nøgle
@@ -90,8 +92,13 @@ public sealed class SettingsService(AppDb db, IDataProtectionProvider? dp = null
     public static readonly string[] Public = ["poll_seconds", "inventory_hours", "health_minutes", "server_url", "share_path",
         "share_user", "default_profile_id", "webhook_url", "alert_offline_enabled", "alert_offline_days", "alert_disk_pct", "alert_cpu_temp",
         "alert_disk_temp", "alert_backup_days", "alert_battery_pct", "pxe_http", "pxe_default_user", "mqtt_host", "mqtt_port", "mqtt_user", "mqtt_prefix", "default_extensions",
-        "signed_jobs", "enroll_key_enabled", "tls_pin", "agent_https_url",
+        "signed_jobs", "enroll_key_enabled", "tls_pin", "agent_https_url", AutoWakeSetting,
         AccessRequestService.ModeSetting, AccessRequestService.MaxSetting, AccessRequestService.HoursSetting];
+
+    public const string AutoWakeSetting = "auto_wake_enabled";
+
+    /// <summary>Må Fleetdeck selv tænde slukkede pc'er, når der venter opgaver? Fra, medmindre den er slået til ("1").</summary>
+    public async Task<bool> AutoWakeEnabled() => await Get(AutoWakeSetting) == "1";
 
     /// <summary>Indstillinger i <see cref="Public"/>, som kun administratorer ser (en webhook-adresse bærer ofte et token).</summary>
     public static readonly string[] AdminOnly = ["webhook_url"];

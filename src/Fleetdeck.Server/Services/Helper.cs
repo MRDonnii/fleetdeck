@@ -101,6 +101,9 @@ public sealed class HelperService(AppDb db, JobService jobs, ComplianceService c
                 break;
             }
             case "wake":
+                // automatiske rettelser tænder aldrig en pc, medmindre "Tænd pc'er automatisk" er slået til
+                if (by == "hjælper (automatisk)" && !await new SettingsService(db).AutoWakeEnabled())
+                    return new(false, "Tænder ikke automatisk – slå \"Tænd pc'er automatisk\" til under Indstillinger", []);
                 return await WakeOnLan.Send(m.Mac, m.Ip) ? new(true, "Magic packet sendt", []) : new(false, "Maskinens MAC-adresse kendes ikke endnu", []);
             default:
                 return new(false, $"Ukendt type: {fix.Kind}", []);

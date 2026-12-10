@@ -65,13 +65,15 @@ Bemærk: Avast, AVG og Avira slår Windows Defender fra, når de er installeret.
 
 ### Natlig vedligeholdelse, sluk og manuel styring
 
-- **Natlig vedligeholdelse** (pr. profil, **slået fra som standard**): på det valgte tidspunkt tændes slukkede pc'er med Wake-on-LAN,
-  opgaverne køres (Windows Update, alle programmer, oprydning, virusdefinitioner), og bagefter genstartes pc'en hvis nødvendigt og/eller
+- **Natlig vedligeholdelse** (pr. profil, **slået fra som standard**): på det valgte tidspunkt tændes slukkede pc'er med Wake-on-LAN
+  (kun hvis *Tænd pc'er automatisk, når der venter opgaver* er slået til under Indstillinger – det er fra som standard), opgaverne køres (Windows Update, alle programmer, oprydning, virusdefinitioner), og bagefter genstartes pc'en hvis nødvendigt og/eller
   slukkes igen. Om morgenen kommer én besked med, hvordan det gik pr. maskine. Opdateringerne kører i runder med genstart imellem, til intet
   er tilbage (standard højst 4). Var en maskine slukket, indhentes kørslen, når den kommer online (standard op til 3 døgn) – stille: den
   genstarter kun, når pc'en er ledig, og aldrig i profilens stilletid.
 - **Vedligehold nu** på maskinsiden kører det samme med det samme. Du vælger, hvad der skal ske bagefter.
 - **Sluk når færdig** (maskinsiden → Strøm, og under Opdateringer): pc'en slukker 2 minutter efter, at alt i køen er færdigt, fx en stor opdatering.
+- **Tænd pc'er automatisk** (Indstillinger → Generelt, **fra som standard**): fra tænder Fleetdeck aldrig selv en pc – kun når du trykker Tænd.
+  Ventende jobs og planlagt vedligehold venter, til pc'en er tændt. Slået til vækkes slukkede pc'er, når der venter opgaver.
 - **Strøm-menuen**: Tænd (Wake-on-LAN), Genstart, Sluk, Lås skærmen og Log af. Alt skal bekræftes.
 - Genstart og sluk fra vedligeholdelse og "Sluk når færdig" sker **kun, hvis ingen har rørt pc'en i 15 minutter**.
 

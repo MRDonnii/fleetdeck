@@ -145,11 +145,14 @@ public sealed class BackgroundWorker(IServiceScopeFactory scopes, ILogger<Backgr
     /// <summary>
     /// Vækker pc'er, der er slukket eller sover, mens der står jobs og venter på dem (fx "Opdatér alt" eller vedligehold):
     /// Wake-on-LAN (og Intel AMT, hvis den er sat op) hvert 10. minut, højst 8 forsøg i træk.
+    /// Kun når indstillingen "auto_wake_enabled" er slået til – ellers venter jobbene, til pc'en bliver tændt.
     /// </summary>
     private async Task AutoWake(IServiceProvider sp)
     {
+        var settings = sp.GetRequiredService<SettingsService>();
+        if (!await settings.AutoWakeEnabled()) { _wakes.Clear(); _biosNoWake.Clear(); return; }
         var db = sp.GetRequiredService<AppDb>();
-        var poll = await sp.GetRequiredService<SettingsService>().GetNum("poll_seconds", 30);
+        var poll = await settings.GetNum("poll_seconds", 30);
         var since = DateTime.UtcNow.AddHours(-24);
         var waiting = await db.Jobs.AsNoTracking().Where(j => j.Status == "pending" && j.Created > since).Select(j => j.MachineId).Distinct().ToListAsync();
         foreach (var id in _wakes.Keys.Where(k => !waiting.Contains(k)).ToList()) _wakes.Remove(id);

@@ -135,6 +135,9 @@ export function SettingsPage() {
               <SimpleGrid cols={{ base: 1, sm: 3 }}>{NUMS.map(([k, l]) => <NumberInput key={k} label={l} disabled={ro} value={f[k] ?? ''} onChange={(v) => set(k, String(v))} />)}</SimpleGrid>
               <Select label="Forvalgt profil ved udrulning fra netværket (WinSetup)" description="Ved almindelig installation vælges profilen altid under installationen." clearable disabled={ro} data={profiles.map((p) => ({ value: String(p.id), label: p.name }))}
                 value={f.default_profile_id || null} onChange={(v) => set('default_profile_id', v ?? '')} />
+              <Switch label="Tænd pc'er automatisk, når der venter opgaver" disabled={ro} checked={f.auto_wake_enabled === '1'}
+                description="Fra: pc'er tændes kun, når du selv trykker Tænd. Planlagte opgaver venter, til pc'en er tændt."
+                onChange={(e) => set('auto_wake_enabled', e.currentTarget.checked ? '1' : '0')} />
             </Stack>
           </Panel>
           <Panel title="Nye maskiner">
