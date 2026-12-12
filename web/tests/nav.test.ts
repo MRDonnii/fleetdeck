@@ -52,8 +52,8 @@ test('læsere ser ikke administrator-sider; tomme grupper forsvinder', () => {
   assert.equal(onlyAdmin.length, 0);
 });
 
-test('telefonens fanelinje: fire sider, som alle (også læsere) har', () => {
-  assert.equal(TABBAR.length, 4);
+test('telefonens fanelinje: fem sider, som alle (også læsere) har', () => {
+  assert.equal(TABBAR.length, 5);
   const tos = flatNav(navFor(NAV_GROUPS, { isAdmin: false })).map((p) => p.to);
   for (const t of TABBAR) assert.ok(tos.includes(t), t);
 });

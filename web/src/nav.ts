@@ -64,8 +64,10 @@ export const NAV_GROUPS: NavGroup[] = [
   ] },
 ];
 
-/** Telefonens fanelinje i bunden: de fire mest brugte sider (resten ligger i Mere-arket). */
-export const TABBAR = ['/', '/maskiner', '/opdateringer', '/helbred'];
+/** Telefonens fanelinje i bunden: de fem mest brugte sider (resten ligger i Mere-arket, den sjette fane). */
+export const TABBAR = ['/', '/maskiner', '/opdateringer', '/helbred', '/indstillinger'];
+/** Korte navne i fanelinjen, så de kan stå på en sjettedel af en telefon uden at blive klippet. */
+export const TAB_LABELS: Record<string, string> = { '/opdateringer': 'Opdatér' };
 
 /** Grupperne for en bruger: administrator-sider fjernes for læsere, enhederne sættes ind, tomme grupper droppes. */
 export function navFor<I, G extends NavGroup<NavPage<I> | 'devices'>>(groups: G[], opts: { isAdmin: boolean; devices?: NavPage<I>[] }): (Omit<G, 'items'> & { items: NavPage<I>[] })[] {

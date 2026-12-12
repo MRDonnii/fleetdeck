@@ -45,7 +45,7 @@ import { IpadPage, IpadsPage } from './pages/Ipads';
 import { askUpdateAll, type UpdateMode } from './design/updateAll';
 import { useAccessRequests } from './design/accessrequests';
 import { waitingCount } from './design/accessRequestsText';
-import { NAV_GROUPS, TABBAR, activeGroup, alertOf, badgeText, countOf, flatNav, groupCount, isActive, navFor, type Counts, type NavGroup, type NavPage } from './nav';
+import { NAV_GROUPS, TABBAR, TAB_LABELS, activeGroup, alertOf, badgeText, countOf, flatNav, groupCount, isActive, navFor, type Counts, type NavGroup, type NavPage } from './nav';
 import { HelpdeskPage, useHelpdeskUnread } from './design/helpdesk';
 import {
   NAV_TRANSITION_MS, browserStorage, canCollapse, navWidth, railBadge, railLabel, readCollapsed, shortcutLabel, shouldToggle, toggleLabel, writeCollapsed,
@@ -538,18 +538,18 @@ function StaffApp() {
         </ErrorBoundary>
       </AppShell.Main>
       {!embed && (
-        <nav className="fd-tabbar">
+        <nav className="fd-tabbar" aria-label="Mobilmenu">
           {tabs.map((n) => {
             // Maskiner: kun det røde tal for anmodninger om adgang (ikke antallet af maskiner)
             const cnt = n.to === '/maskiner' ? alertOf(n, counts) : countOf(n, counts);
             return (
-              <RouterLink key={n.to} to={n.to} data-active={isActive(n.to, loc.pathname) || undefined} onClick={close}>
-                <span style={{ position: 'relative' }}><n.icon size={22} stroke={1.7} />{cnt ? <b data-red={n.red || n.to === '/maskiner' || undefined}>{badgeText(cnt)}</b> : null}</span>
-                {n.label}
+              <RouterLink key={n.to} to={n.to} data-active={(!opened && isActive(n.to, loc.pathname)) || undefined} aria-label={n.label} onClick={close}>
+                <span className="fd-tab-ico"><n.icon size={20} stroke={2} />{cnt ? <b data-red={n.red || n.to === '/maskiner' || undefined}>{badgeText(cnt)}</b> : null}</span>
+                <span className="fd-tab-label">{TAB_LABELS[n.to] ?? n.label}</span>
               </RouterLink>
             );
           })}
-          <button type="button" onClick={toggle} data-active={opened || undefined}><IconDots size={22} stroke={1.7} />Mere</button>
+          <button type="button" onClick={toggle} data-active={opened || undefined} aria-expanded={opened}><span className="fd-tab-ico"><IconDots size={20} stroke={2} /></span><span className="fd-tab-label">Mere</span></button>
         </nav>
       )}
       <EnrollModal opened={enroll} onClose={closeEnroll} />

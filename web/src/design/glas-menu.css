@@ -230,19 +230,9 @@
 [data-skin='glas'] .ws-embed-nav :focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
 [data-skin='glas'] .fd-embed-sep { background: rgb(255 255 255 / 26%); }
 
-/* ---------- Telefon: bundbjælke og "Mere" ---------- */
+/* ---------- Telefon: "Mere" (bundmenuen er fælles og ligger i fleetdeck.css) ---------- */
 @media (max-width: 48em) {
-  [data-skin='glas'] .fd-tabbar { left: max(10px, env(safe-area-inset-left)); right: max(10px, env(safe-area-inset-right)); bottom: calc(8px + env(safe-area-inset-bottom)); padding: 6px; border: 1px solid var(--gl-panel-edge); border-radius: 30px; background: var(--gl-bar);
-    box-shadow: var(--gl-panel-shadow), inset 0 1px 0 rgb(255 255 255 / 26%); -webkit-backdrop-filter: blur(18px) saturate(1.3); backdrop-filter: blur(18px) saturate(1.3); }
-  [data-skin='glas'] .fd-tabbar :is(a, button) { min-width: 0; min-height: 48px; justify-content: center; padding: 4px 0; border-radius: 24px; color: rgb(255 255 255 / 92%); font-size: clamp(9.5px, 2.75vw, 11px); line-height: 1.25; transition: background .2s ease; }
-  [data-skin='glas'] .fd-tabbar [data-active] { background: var(--gl-gloss3d), var(--gl-white); box-shadow: 0 4px 10px -3px rgb(0 0 0 / 45%), var(--gl-bevel); color: var(--gl-ink); font-weight: 650; }
-  [data-skin='glas'] .fd-tabbar [data-active] svg { color: var(--gl-active-ico); }
-  /* mens Mere er åben, er kun den hævet */
-  [data-skin='glas'] .fd-tabbar:has(button[data-active]) a[data-active] { background: none; box-shadow: none; }
-  [data-skin='glas'] .fd-tabbar b { background: var(--gl-amber); color: #2b1600; }
-  [data-skin='glas'] .fd-tabbar b[data-red] { background: #d92d2d; color: #fff; }
-  [data-skin='glas'] .fd-tabbar :focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
-  [data-skin='glas'] .fd-shell .mantine-AppShell-main { padding-bottom: calc(96px + env(safe-area-inset-bottom)) !important; }
+  [data-skin='glas'] .fd-shell .mantine-AppShell-main { padding-bottom: calc(76px + env(safe-area-inset-bottom)) !important; }
 
   [data-skin='glas'] .fd-navbar.mantine-AppShell-navbar { border: 0; background: var(--gl-sheet); -webkit-backdrop-filter: blur(22px); backdrop-filter: blur(22px); color: #fff; padding: 14px 12px calc(84px + env(safe-area-inset-bottom)) !important; --mantine-color-dimmed: var(--gl-soft); }
   [data-skin='glas'] .fd-navbar .fd-nav-foot { border-color: rgb(255 255 255 / 16%); }
@@ -261,6 +251,6 @@
 
 /* ---------- Ro og læsbarhed ---------- */
 @media (prefers-reduced-motion: reduce) { .gl, .gl *, .gl *::before, .gl *::after, .gl-m-chev, [data-skin='glas'] [data-glas-side] :is(.mantine-AppShell-header, .mantine-AppShell-main) { transition: none !important; animation: none !important; } }
-@media (prefers-reduced-transparency: reduce) { [data-skin='glas'] :is(.gl-glass, .fd-tabbar, .fd-navbar) { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; } }
+@media (prefers-reduced-transparency: reduce) { [data-skin='glas'] :is(.gl-glass, .fd-navbar) { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; } }
 @media (forced-colors: active) { .gl-item[data-active], .gl-m-item[data-active] { outline: 2px solid Highlight; outline-offset: -2px; } }
 @media print { .gl, [data-skin='glas'] body::before { display: none; } }
