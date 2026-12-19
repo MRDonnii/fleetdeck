@@ -68,6 +68,19 @@ RUN apk add --no-cache curl \
  && echo "$S  /cloudflared" | sha256sum -c - \
  && chmod 755 /cloudflared
 
+# ---- tailscale (Indbygget HTTPS-fjernadgang i Fleetdeck): fast version, SHA-256-verificeret
+FROM alpine:3.22 AS tailscale
+ARG TARGETARCH
+ARG TAILSCALE_VERSION=1.106.4
+RUN apk add --no-cache curl tar \
+ && A="${TARGETARCH:-amd64}" \
+ && case "$A" in amd64) S=b2ed0c7b6109669d690ceef57e9112a0fc24f45c5cafacdc2ae999a91d1050f1 ;; arm64) S=60f9338104b1fef6cb1a9bfc2343ada46af245f31ec725851df267b8fa4d987d ;; *) echo "ukendt arkitektur $A" >&2; exit 1 ;; esac \
+ && curl -fsSL -o /ts.tgz "https://pkgs.tailscale.com/stable/tailscale_${TAILSCALE_VERSION}_${A}.tgz" \
+ && echo "$S  /ts.tgz" | sha256sum -c - \
+ && mkdir -p /out \
+ && tar -xzf /ts.tgz --strip-components=1 -C /out "tailscale_${TAILSCALE_VERSION}_${A}/tailscale" "tailscale_${TAILSCALE_VERSION}_${A}/tailscaled" \
+ && chmod 755 /out/tailscale /out/tailscaled
+
 # ---- 3. Runtime (+ dnsmasq til netværksboot: proxy-DHCP og TFTP)
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 RUN apt-get update  && apt-get install -y --no-install-recommends dnsmasq-base iproute2 fdisk mtools xz-utils  && rm -rf /var/lib/apt/lists/*
@@ -88,6 +101,7 @@ COPY --from=build /out/macagent-x64-legacy/fleetdeck-agent ./agent/fleetdeck-age
 COPY --from=build /out/dmg/ ./agent/
 COPY deploy/docker/dnsmasq.conf /app/pxe/dnsmasq.conf
 COPY --from=cloudflared /cloudflared /usr/local/bin/cloudflared
+COPY --from=tailscale /out/tailscale /out/tailscaled /usr/local/bin/
 COPY --chmod=755 deploy/docker/start.sh /app/start.sh
 VOLUME ["/data", "/winsetup"]
 EXPOSE 8585 67/udp 69/udp 4011/udp

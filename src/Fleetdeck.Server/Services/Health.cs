@@ -294,14 +294,17 @@ public static class AlertAck
             && Latest(oldDetail) != Latest(newDetail));
 }
 
-/// <summary>Beskeder til Discord-webhook eller ntfy.</summary>
-public sealed class Notifier(IHttpClientFactory http, IServiceScopeFactory scopes, ILogger<Notifier> log)
+/// <summary>Beskeder til Discord-webhook, ntfy, Home Assistant og Web Push.</summary>
+public sealed class Notifier(IHttpClientFactory http, IServiceScopeFactory scopes, ILogger<Notifier> log, WebPushService? push = null)
 {
     public void Send(string text, string kind = "alert")
     {
         // første linje bliver titel på mobilen, resten er selve beskeden
         var lines = text.Split('\n', 2);
-        HomeAssistantBridge.Notify(lines.Length > 1 ? lines[0] : "Fleetdeck", lines.Length > 1 ? lines[1] : text, kind);
+        var title = lines.Length > 1 ? lines[0] : "Fleetdeck";
+        var body = lines.Length > 1 ? lines[1] : text;
+        HomeAssistantBridge.Notify(title, body, kind);
+        push?.SendBackground(title, body, $"fleetdeck-{kind}");
         Webhook(text);
     }
 

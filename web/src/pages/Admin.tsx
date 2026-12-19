@@ -21,6 +21,7 @@ import { FileServerLoginPanel } from '../design/drives';
 import { FILESERVER_LINK, FILESERVER_TAB } from '../design/fileserver-login';
 import { BackupPanel } from './Backup';
 import { SecuritySettingsForm, TwoFactorSettings } from '../design/twofa';
+import { TailscaleCard, WebPushCard } from '../design/tailscale';
 import { AgentSecurityTab, askRotateKey } from '../design/agentsec';
 import { ProgramAccessTab } from '../design/apikeys';
 
@@ -183,6 +184,7 @@ export function SettingsPage() {
               <SimpleGrid cols={{ base: 1, sm: 2 }}>{ALERTS.map(([k, l]) => <NumberInput key={k} label={l} disabled={ro} value={f[k] ?? ''} onChange={(v) => set(k, String(v))} />)}</SimpleGrid>
             </Stack>
           </Panel>
+          <WebPushCard />
             </Stack>
             <Stack gap={0}>
           <Panel title="Home Assistant (MQTT)" right={<Badge variant="light" color={String(s.mqttStatus ?? '').startsWith('Forbundet') ? 'teal' : String(s.mqttStatus ?? '').startsWith('Fejl') ? 'red' : 'gray'}>
@@ -234,6 +236,7 @@ export function SettingsPage() {
             </Stack>
             <Stack gap={0}>
           {isAdmin && <Panel title="Sikkerhed"><SecuritySettingsForm selfHasTwoFactor={me.twoFactor.enabled} onChanged={refresh} /></Panel>}
+          {isAdmin && <TailscaleCard />}
             </Stack>
           </SimpleGrid>
         </Tabs.Panel>}
@@ -241,6 +244,7 @@ export function SettingsPage() {
           <SimpleGrid cols={{ base: 1, lg: 2 }}>
             <Stack gap={0}>
           <Panel title="Totrinsbekræftelse"><TwoFactorSettings onChanged={refresh} /></Panel>
+          <WebPushCard />
             </Stack>
             <Stack gap={0}>
           <Panel title="Min adgangskode">
