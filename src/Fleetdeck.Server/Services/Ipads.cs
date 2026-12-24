@@ -364,13 +364,29 @@ public sealed class AdGuardClient(string baseUrl, string user, string pass)
 
     public Task Delete(string name, CancellationToken ct) => Send(HttpMethod.Post, "/control/clients/delete", new JsonObject { ["name"] = name }, ct);
 
-    /// <summary>Forespørgsler fra én klient (nyeste først).</summary>
-    public async Task<(List<(DateTime Ts, string Host, bool Blocked)> Rows, string? Oldest)> Log(string search, string? olderThan, int limit, CancellationToken ct, string? ip = null)
+    /// <summary>
+    /// Alle klienters forespørgsler tilbage til <paramref name="since"/>, side for side med de nyeste først.
+    /// Der spørges med vilje uden "search": ved en søgning læser AdGuard hele loggen igennem (flere GB), når klienten har været stille.
+    /// </summary>
+    public async Task<(List<JsonNode> Pages, DateTime? Newest, bool Complete)> LogSince(DateTime since, CancellationToken ct, int pageSize = 1000, int maxPages = 60)
     {
-        var q = $"/control/querylog?limit={limit}&search={Uri.EscapeDataString(search)}" + (olderThan is null ? "" : $"&older_than={Uri.EscapeDataString(olderThan)}");
-        var n = await Send(HttpMethod.Get, q, null, ct);
-        return (ParseLog(n, search, ip), n?["oldest"]?.GetValue<string>() is { Length: > 0 } o ? o : null);
+        var pages = new List<JsonNode>(); DateTime? newest = null; string? older = null;
+        while (pages.Count < maxPages)
+        {
+            var n = await Send(HttpMethod.Get, $"/control/querylog?limit={pageSize}" + (older is null ? "" : $"&older_than={Uri.EscapeDataString(older)}"), null, ct);
+            var times = (n?["data"]?.AsArray() ?? []).Select(e => Utc(e?["time"]?.GetValue<string>())).OfType<DateTime>().ToList();
+            if (times.Count == 0) return (pages, newest, true);
+            newest ??= times.Max();
+            pages.Add(n!);
+            var oldest = n!["oldest"]?.GetValue<string>();
+            if (times.Min() <= since || string.IsNullOrEmpty(oldest) || oldest == older) return (pages, newest, true);
+            older = oldest;
+        }
+        return (pages, newest, false);
     }
+
+    private static DateTime? Utc(string? s) =>
+        DateTime.TryParse(s, null, System.Globalization.DateTimeStyles.AdjustToUniversal, out var ts) ? ts : null;
 
     /// <summary>Rækkerne fra forespørgselsloggen, der hører til klient-id'et <paramref name="search"/> eller IP-adressen <paramref name="ip"/>.</summary>
     public static List<(DateTime Ts, string Host, bool Blocked)> ParseLog(JsonNode? n, string search, string? ip)
@@ -382,7 +398,7 @@ public sealed class AdGuardClient(string baseUrl, string user, string pass)
             var byId = string.Equals(e["client_id"]?.GetValue<string>(), search, StringComparison.OrdinalIgnoreCase);
             var byIp = ip is { Length: > 0 } && e["client"]?.GetValue<string>() == ip;
             if (!byId && !byIp) continue;
-            if (DateTime.TryParse(e["time"]?.GetValue<string>(), null, System.Globalization.DateTimeStyles.AdjustToUniversal, out var ts))
+            if (Utc(e["time"]?.GetValue<string>()) is { } ts)
                 rows.Add((ts, e["question"]?["name"]?.GetValue<string>() ?? "", IsBlocked(e["reason"]?.GetValue<string>())));
         }
         return rows;
@@ -445,7 +461,9 @@ public sealed class FamilySettings(SettingsService s, IDataProtectionProvider dp
 public sealed class IpadEngine(IServiceScopeFactory scopes, ILogger<IpadEngine> log) : BackgroundService
 {
     private readonly Channel<bool> kick = Channel.CreateBounded<bool>(new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropWrite });
-    private readonly Dictionary<int, DateTime> seen = [], seenReserve = [];
+    /// <summary>Hvor langt hver af de to AdGuard-logge er læst.</summary>
+    private sealed class LogCursor { public DateTime? Read; }
+    private readonly LogCursor main = new(), reserve = new();
     private ServiceCatalog? catalog; private DateTime catalogAt;
     public string? LastError { get; private set; }
     public DateTime? LastRun { get; private set; }
@@ -487,7 +505,7 @@ public sealed class IpadEngine(IServiceScopeFactory scopes, ILogger<IpadEngine> 
                 if (rd is null && ReserveDnsStatus.Current is { } gone) { ReserveDnsStatus.Current = null; await Reevaluate(gone.MachineId); }
                 if (ag is not null || rd is not null)
                 {
-                    var activity = DateTime.UtcNow - lastActivity > TimeSpan.FromSeconds(55);
+                    var activity = DateTime.UtcNow - lastActivity > await ReadEvery(db, stop);
                     if (activity) lastActivity = DateTime.UtcNow;
                     var readBefore = lastRead;
                     var (desired, rules) = await Desired(db, fs, ag, rd?.Client, stop);
@@ -496,7 +514,7 @@ public sealed class IpadEngine(IServiceScopeFactory scopes, ILogger<IpadEngine> 
                         // hoved-AdGuard: fejl her stopper ikke reserven
                         try
                         {
-                            if (activity) await Activity(db, ag, seen, stop);
+                            if (activity) await Activity(db, ag, main, stop);
                             if (await Apply(db, ag, desired, rules, stop)) await live.Changed("ipads");
                             LastError = null;
                         }
@@ -658,7 +676,7 @@ public sealed class IpadEngine(IServiceScopeFactory scopes, ILogger<IpadEngine> 
             var ops = ReserveDnsSync.Plan(primary, replica, [.. desired.Select(x => AdGuardClient.ClientBody(x.D, x.P.ClientId))], rules);
             var (done, error) = await ReserveDnsSync.Run(rep, ops, ct);
             if (done > 0) log.LogInformation("Reserve-DNS: {N} ændring(er) lagt på ({What})", done, string.Join(", ", ops.Take(5).Select(o => o.What)));
-            if (activity) await Activity(db, rep, seenReserve, ct);
+            if (activity) await Activity(db, rep, reserve, ct);
             next = new(machineId, true, now, now, null, null, now, error, done, done > 0 ? now : prev?.LastChange, primary is not null, version);
         }
         catch (Exception e) when (e is InvalidOperationException or HttpRequestException or JsonException || (e is TaskCanceledException && !ct.IsCancellationRequested))
@@ -681,34 +699,38 @@ public sealed class IpadEngine(IServiceScopeFactory scopes, ILogger<IpadEngine> 
         catch (Exception e) when (e is InvalidOperationException or HttpRequestException or DbUpdateException) { log.LogWarning("Reserve-DNS-alarm: {Msg}", e.Message); }
     }
 
-    /// <summary>Læser nye forespørgsler pr. iPad og gemmer, hvilke tjenester der var i brug i hver 5-minutters-periode.</summary>
-    private async Task Activity(AppDb db, AdGuardClient ag, Dictionary<int, DateTime> seen, CancellationToken ct)
+    /// <summary>Kun en daglig tidsgrænse kræver, at loggen følges tæt. Ellers er det nok hvert 5. minut.</summary>
+    private static async Task<TimeSpan> ReadEvery(AppDb db, CancellationToken ct) =>
+        TimeSpan.FromSeconds(await db.Ipads.AnyAsync(p => p.YtDailyMin > 0 || p.KidsDailyMin > 0, ct) ? 55 : 295);
+
+    /// <summary>
+    /// Hvor langt tilbage der læses. Lidt overlap, fordi langsomme opslag kan komme for sent i loggen. Efter en genstart læses der fra sidst,
+    /// en enhed blev set (højst 6 timer), så tiden, Fleetdeck var slukket, ikke ligner, at enhederne har været væk.
+    /// </summary>
+    public static DateTime ReadFrom(DateTime? read, DateTime? lastSeen, DateTime now)
+    {
+        if (read is { } r) return r.AddMinutes(-2);
+        DateTime near = now.AddMinutes(-15), far = now.AddHours(-6);
+        return lastSeen is not { } s || s > near ? near : s < far ? far : s;
+    }
+
+    /// <summary>Læser det nyeste i loggen én gang for alle iPads og gemmer, hvilke tjenester der var i brug i hver 5-minutters-periode.</summary>
+    private async Task Activity(AppDb db, AdGuardClient ag, LogCursor cursor, CancellationToken ct)
     {
         var cat = await Catalog(ag, ct);
         var ipads = await db.Ipads.ToListAsync(ct);
+        if (ipads.Count == 0) return;
+        var since = ReadFrom(cursor.Read, ipads.Max(p => p.LastSeen), DateTime.UtcNow);
+        var (pages, newest, complete) = await ag.LogSince(since, ct);
+        if (!complete) log.LogInformation("iPad-styring: loggen er for travl til at blive læst helt tilbage til {Since:HH:mm}", since);
         foreach (var p in ipads)
         {
-            var since = seen.TryGetValue(p.Id, out var s) ? s : DateTime.UtcNow.AddMinutes(-15);
-            var rows = new List<(DateTime Ts, string Host, bool Blocked)>(); string? older = null;
-            DateTime? viaClient = null, viaAny = null;
-            for (var page = 0; page < 5; page++)
-            {
-                var (r, oldest) = await ag.Log(p.ClientId, older, 300, ct);
-                // nyeste side læses uanset "since", så en genstart af Fleetdeck ikke ligner, at enheden har været væk
-                if (page == 0 && r.Count > 0) viaClient = r.Max(x => x.Ts);
-                if (p.LanIp is { Length: > 0 } lan)
-                {
-                    var (r2, _) = await ag.Log(lan, older, 300, ct, lan);
-                    r.AddRange(r2);
-                }
-                if (page == 0 && r.Count > 0) viaAny = r.Max(x => x.Ts);
-                rows.AddRange(r.Where(x => x.Ts > since));
-                if (r.Count == 0 || r.Min(x => x.Ts) <= since || oldest is null) break;
-                older = oldest;
-            }
+            var all = pages.SelectMany(n => AdGuardClient.ParseLog(n, p.ClientId, p.LanIp)).ToList();
+            var own = pages.SelectMany(n => AdGuardClient.ParseLog(n, p.ClientId, null)).ToList();
+            DateTime? viaClient = own.Count > 0 ? own.Max(x => x.Ts) : null, viaAny = all.Count > 0 ? all.Max(x => x.Ts) : null;
+            var rows = all.Where(x => x.Ts > since).ToList();
             IpadWatch.Observe(p, viaClient, viaAny);
             if (rows.Count == 0) continue;
-            seen[p.Id] = rows.Max(r => r.Ts);
             // spærrede opslag (fx den almindelige YouTube-app i "Kun YouTube Kids") tæller kun som aktivitet, ikke som brug af tjenesten
             var slots = rows.Select(r => (Svc: r.Blocked ? "*" : cat?.Classify(r.Host) ?? "*", Slot: new DateTime(r.Ts.Ticks / Five * Five, DateTimeKind.Utc)))
                 .SelectMany(x => x.Svc == "*" ? [x] : new[] { x, ("*", x.Slot) })
@@ -721,6 +743,7 @@ public sealed class IpadEngine(IServiceScopeFactory scopes, ILogger<IpadEngine> 
                 db.IpadSlots.Add(new IpadSlot { IpadId = p.Id, Service = svc, Slot = slot });
         }
         await db.SaveChangesAsync(ct);
+        cursor.Read = newest ?? cursor.Read;
         if (await ag.QueryLogEnabled(ct)) lastRead = DateTime.UtcNow;
     }
 }

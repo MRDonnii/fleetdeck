@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Security.Claims;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -67,6 +68,55 @@ public class IpadControlStatusTests
         var lan = Assert.Single(AdGuardClient.ParseLog(log, "192.168.1.50", "192.168.1.50"));
         Assert.Equal("c.dk", lan.Host);
         Assert.True(lan.Blocked);
+    }
+
+    [Fact]
+    public async Task The_log_is_read_from_the_newest_end_and_never_searched()
+    {
+        // 25 opslag, ét i minuttet, 10 pr. side
+        var asked = new List<string>();
+        var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0); probe.Start();
+        var url = $"http://127.0.0.1:{((System.Net.IPEndPoint)probe.LocalEndpoint).Port}"; probe.Stop();
+        using var web = new System.Net.HttpListener(); web.Prefixes.Add(url + "/"); web.Start();
+        var serve = Task.Run(async () =>
+        {
+            while (web.IsListening)
+            {
+                System.Net.HttpListenerContext c;
+                try { c = await web.GetContextAsync(); } catch (Exception e) when (e is System.Net.HttpListenerException or ObjectDisposedException) { return; }
+                asked.Add(c.Request.RawUrl!);
+                var older = c.Request.QueryString["older_than"] is { } o ? DateTime.Parse(o, null, System.Globalization.DateTimeStyles.AdjustToUniversal) : DateTime.MaxValue;
+                var rows = Enumerable.Range(0, 25).Select(i => Now.AddMinutes(-i)).Where(t => t < older).Take(10).ToList();
+                var body = JsonSerializer.SerializeToUtf8Bytes(new { data = rows.Select(t => new { time = t.ToString("O"), client_id = "fdtest", client = "10.0.0.1", question = new { name = "a.dk" }, reason = "NotFilteredNotFound" }), oldest = rows.Count > 0 ? rows[^1].ToString("O") : "" });
+                c.Response.ContentType = "application/json"; await c.Response.OutputStream.WriteAsync(body); c.Response.Close();
+            }
+        });
+        var ag = new AdGuardClient(url, "u", "p");
+
+        var (pages, newest, complete) = await ag.LogSince(Now.AddMinutes(-3), default, 10);
+        Assert.Single(pages); Assert.True(complete); Assert.Equal(Now, newest);
+        Assert.Equal(10, AdGuardClient.ParseLog(pages[0], "fdtest", null).Count);
+
+        (pages, _, complete) = await ag.LogSince(Now.AddMinutes(-15), default, 10);
+        Assert.Equal(2, pages.Count); Assert.True(complete);
+
+        (pages, _, complete) = await ag.LogSince(Now.AddDays(-1), default, 10);   // loggen slutter før
+        Assert.Equal(3, pages.Count); Assert.True(complete);
+
+        (pages, _, complete) = await ag.LogSince(Now.AddDays(-1), default, 10, 2);
+        Assert.Equal(2, pages.Count); Assert.False(complete);
+        Assert.DoesNotContain(asked, q => q.Contains("search="));
+        web.Stop(); await serve;
+    }
+
+    [Fact]
+    public void Reading_goes_on_from_last_time_and_catches_up_after_a_restart()
+    {
+        Assert.Equal(Now.AddMinutes(-7), IpadEngine.ReadFrom(Now.AddMinutes(-5), Now.AddDays(-9), Now));
+        Assert.Equal(Now.AddMinutes(-15), IpadEngine.ReadFrom(null, null, Now));
+        Assert.Equal(Now.AddMinutes(-15), IpadEngine.ReadFrom(null, Now.AddMinutes(-1), Now));
+        Assert.Equal(Now.AddHours(-2), IpadEngine.ReadFrom(null, Now.AddHours(-2), Now));
+        Assert.Equal(Now.AddHours(-6), IpadEngine.ReadFrom(null, Now.AddDays(-3), Now));
     }
 
     [Fact]
