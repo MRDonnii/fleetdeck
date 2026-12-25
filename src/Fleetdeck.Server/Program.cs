@@ -362,6 +362,7 @@ app.MapHelperEndpoints();
 app.MapDeployEndpoints();
 app.MapKontrolrumEndpoints();
 app.MapApiKeyEndpoints();
+app.MapRemoteEndpoints();
 app.MapCheckEndpoints();
 app.MapIpadEndpoints();
 app.MapUsbIpadEndpoints();

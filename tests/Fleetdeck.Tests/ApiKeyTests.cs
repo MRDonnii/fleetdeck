@@ -239,6 +239,9 @@ public sealed class ApiKeyEndpointTests : IAsyncLifetime
         b.Services.AddScoped<AuditService>();
         b.Services.AddSingleton<KontrolrumSso>();
         b.Services.AddSingleton<ApiKeyGuard>();
+        b.Services.AddSignalR();
+        b.Services.AddSingleton<Live>();
+        b.Services.AddScoped<JobService>();
         b.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(o =>
         {
             o.Cookie.Name = Csrf.SessionCookie;
@@ -262,6 +265,7 @@ public sealed class ApiKeyEndpointTests : IAsyncLifetime
         app.UseAuthorization();
         app.MapKontrolrumEndpoints();
         app.MapApiKeyEndpoints();
+        app.MapRemoteEndpoints();
         // Kun i testen: et styre-endpoint (der findes ingen endnu) og et login uden adgangskode
         app.MapPost("/api/test/styr", () => Results.Ok(new { ok = true })).RequireApiKey(ApiScopes.Control, "test");
         app.MapGet("/test/login/{role}", async (string role, HttpContext ctx) =>
@@ -431,6 +435,24 @@ public sealed class ApiKeyEndpointTests : IAsyncLifetime
         Assert.Equal((HttpStatusCode)429, limited.StatusCode);
         Assert.True(limited.Headers.RetryAfter is not null);
         Assert.Equal(HttpStatusCode.OK, (await Status(bearer: control)).StatusCode);   // læse-kald har sin egen grænse
+    }
+
+    [Fact]
+    public async Task Fjernkørsel_kræver_administrator_nøgle_og_opretter_et_script_job()
+    {
+        var admin = await Login();
+        var (control, _) = await Create(admin, "Styrer", ApiScopes.Control);
+        var (full, _) = await Create(admin, "Assistent", ApiScopes.Admin);
+        var id = Db(db => { var m = new Machine { Name = "mac" }; db.Machines.Add(m); db.SaveChanges(); return m.Id; });
+        var body = new { machineId = id, name = "prøve", body = "echo hej" };
+        Assert.Equal(HttpStatusCode.Forbidden, (await Send(HttpMethod.Post, "api/remote/run", body, bearer: control)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Send(HttpMethod.Post, "api/remote/run", body)).StatusCode);
+        var r = await Send(HttpMethod.Post, "api/remote/run", body, bearer: full);
+        Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+        var jobId = (await r.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("jobId").GetInt32();
+        Assert.Equal(HttpStatusCode.OK, (await Send(HttpMethod.Get, $"api/remote/jobs/{jobId}", bearer: full)).StatusCode);
+        Assert.Equal("api:Assistent", Db(db => db.Jobs.Single(j => j.Id == jobId).CreatedBy));
+        Assert.Contains(Db(db => db.Audit.ToList()), a => a.Action == "job.create" && a.User == "api:Assistent");
     }
 
     [Fact]
