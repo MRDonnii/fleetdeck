@@ -19,6 +19,9 @@ COPY src/Fleetdeck.Shared/Fleetdeck.Shared.csproj src/Fleetdeck.Shared/
 COPY src/Fleetdeck.Server/Fleetdeck.Server.csproj src/Fleetdeck.Server/
 COPY src/Fleetdeck.Agent.Windows/Fleetdeck.Agent.Windows.csproj src/Fleetdeck.Agent.Windows/
 COPY src/Fleetdeck.Agent.Unix/Fleetdeck.Agent.Unix.csproj src/Fleetdeck.Agent.Unix/
+COPY src/Fleetdeck.Desktop/Fleetdeck.Desktop.csproj src/Fleetdeck.Desktop/
+COPY src/Fleetdeck.MacApp/Fleetdeck.MacApp.csproj src/Fleetdeck.MacApp/
+COPY src/Fleetdeck.MacPack/Fleetdeck.MacPack.csproj src/Fleetdeck.MacPack/
 RUN dotnet restore src/Fleetdeck.Server/Fleetdeck.Server.csproj \
  && dotnet restore src/Fleetdeck.Agent.Windows/Fleetdeck.Agent.Windows.csproj -p:EnableWindowsTargeting=true \
  && dotnet restore src/Fleetdeck.Agent.Unix/Fleetdeck.Agent.Unix.csproj
@@ -36,26 +39,27 @@ RUN dotnet publish src/Fleetdeck.Agent.Unix/Fleetdeck.Agent.Unix.csproj -c Relea
  && dotnet publish src/Fleetdeck.Agent.Unix/Fleetdeck.Agent.Unix.csproj -c Release -r osx-x64 -o /out/macagent-x64 --no-restore \
  && dotnet publish src/Fleetdeck.Agent.Unix/Fleetdeck.Agent.Unix.csproj -c Release -r osx-x64 -p:FleetdeckLegacy=true -o /out/macagent-x64-legacy
 # ↑ legacy: Intel-Mac'er med macOS 10.15–11 (.NET 8, egne obj-legacy-mapper; se Directory.Build.props og Shared/MacCompat.cs)
-# Mac-appen (Fleetdeck.app i menulinjen + installationsvindue, Avalonia) som disk-image til Apple Silicon og Intel.
-# Pakken, ad hoc-signaturen og DMG'en (HFS+ + UDZO) laves af src/Fleetdeck.MacPack i ren .NET – ingen Xcode, hdiutil, libdmg eller root.
-# Den native menu (FleetdeckMenu) bygges med swiftc på en macOS-runner (job "macmenu" i release-image.yml) og lægges i
-# src/Fleetdeck.MacMenu/build/<arch>/. Mangler den (lokalt byg), kommer pakken uden – appen viser så selv menuen.
-# REQUIRE_MAC_MENU=1 (CI): stop, hvis den mangler, så en udgivelse aldrig kommer uden.
-ARG REQUIRE_MAC_MENU=0
-RUN V=$(dotnet msbuild src/Fleetdeck.MacApp/Fleetdeck.MacApp.csproj -getProperty:Version) \
- && M=src/Fleetdeck.MacMenu/build \
- && if [ "$REQUIRE_MAC_MENU" = 1 ] && { [ ! -f $M/arm64/FleetdeckMenu ] || [ ! -f $M/x64/FleetdeckMenu ]; }; then echo "FleetdeckMenu mangler i $M" >&2; exit 1; fi \
- && MA=$([ -f $M/arm64/FleetdeckMenu ] && echo "--menu $M/arm64" || true) \
- && MX=$([ -f $M/x64/FleetdeckMenu ] && echo "--menu $M/x64" || true) \
- && dotnet publish src/Fleetdeck.MacApp/Fleetdeck.MacApp.csproj -c Release -r osx-arm64 -o /out/macapp-arm64 \
- && dotnet publish src/Fleetdeck.MacApp/Fleetdeck.MacApp.csproj -c Release -r osx-x64 -o /out/macapp-x64 \
+# Desktop-appen (Fleetdeck.Desktop, 100 % C#/Avalonia 12) krydskompileret til Windows, Linux og macOS.
+# På macOS pakkes Fleetdeck.app, ad hoc-signeres og laves som DMG (HFS+ + UDZO) af src/Fleetdeck.MacPack i ren .NET –
+# uden Xcode, hdiutil, Swift-runner eller libdmg. Avalonia ejer selv macOS-menulinjen (ingen Contents/Resources/menu/).
+RUN V=$(dotnet msbuild src/Fleetdeck.Desktop/Fleetdeck.Desktop.csproj -getProperty:Version) \
+ && dotnet publish src/Fleetdeck.Desktop/Fleetdeck.Desktop.csproj -c Release -r win-x64 -p:EnableWindowsTargeting=true -p:PublishSingleFile=true -p:SelfContained=true -p:IncludeNativeLibrariesForSelfExtract=true -o /out/desktop-win-x64 \
+ && dotnet publish src/Fleetdeck.Desktop/Fleetdeck.Desktop.csproj -c Release -r linux-x64 -p:PublishSingleFile=true -p:SelfContained=true -p:IncludeNativeLibrariesForSelfExtract=true -o /out/desktop-linux-x64 \
+ && dotnet publish src/Fleetdeck.Desktop/Fleetdeck.Desktop.csproj -c Release -r linux-arm64 -p:PublishSingleFile=true -p:SelfContained=true -p:IncludeNativeLibrariesForSelfExtract=true -o /out/desktop-linux-arm64 \
+ && dotnet publish src/Fleetdeck.Desktop/Fleetdeck.Desktop.csproj -c Release -r osx-arm64 -p:PublishSingleFile=true -p:SelfContained=true -p:IncludeNativeLibrariesForSelfExtract=true -o /out/desktop-osx-arm64 \
+ && dotnet publish src/Fleetdeck.Desktop/Fleetdeck.Desktop.csproj -c Release -r osx-x64 -p:PublishSingleFile=true -p:SelfContained=true -p:IncludeNativeLibrariesForSelfExtract=true -o /out/desktop-osx-x64 \
  && dotnet publish src/Fleetdeck.MacApp/Fleetdeck.MacApp.csproj -c Release -r osx-x64 -p:FleetdeckLegacy=true -o /out/macapp-x64-legacy \
+ && mkdir -p /out/desktop /out/dmg /out/macpack-arm64 /out/macpack-x64 \
+ && cp /out/desktop-win-x64/Fleetdeck.Desktop.exe /out/desktop/Fleetdeck.Desktop.exe \
+ && cp /out/desktop-linux-x64/Fleetdeck.Desktop /out/desktop/fleetdeck-desktop \
+ && cp /out/desktop-linux-arm64/Fleetdeck.Desktop /out/desktop/fleetdeck-desktop-arm64 \
+ && cp /out/desktop-osx-arm64/Fleetdeck.Desktop /out/macpack-arm64/Fleetdeck \
+ && cp /out/desktop-osx-x64/Fleetdeck.Desktop /out/macpack-x64/Fleetdeck \
  && dotnet build src/Fleetdeck.MacPack/Fleetdeck.MacPack.csproj -c Release -o /out/macpack \
- && mkdir -p /out/dmg \
- && dotnet /out/macpack/fleetdeck-macpack.dll all --publish /out/macapp-arm64 --version "$V" --icon src/Fleetdeck.Agent.Windows/fleetdeck.ico $MA --out /out/dmg/Fleetdeck-mac-arm64.dmg \
- && dotnet /out/macpack/fleetdeck-macpack.dll all --publish /out/macapp-x64 --version "$V" --icon src/Fleetdeck.Agent.Windows/fleetdeck.ico $MX --out /out/dmg/Fleetdeck-mac-x64.dmg \
+ && dotnet /out/macpack/fleetdeck-macpack.dll all --publish /out/macpack-arm64 --version "$V" --icon src/Fleetdeck.Agent.Windows/fleetdeck.ico --out /out/dmg/Fleetdeck-mac-arm64.dmg \
+ && dotnet /out/macpack/fleetdeck-macpack.dll all --publish /out/macpack-x64 --version "$V" --icon src/Fleetdeck.Agent.Windows/fleetdeck.ico --out /out/dmg/Fleetdeck-mac-x64.dmg \
  && dotnet /out/macpack/fleetdeck-macpack.dll all --publish /out/macapp-x64-legacy --version "$V" --icon src/Fleetdeck.Agent.Windows/fleetdeck.ico --out /out/dmg/Fleetdeck-mac-x64-legacy.dmg
-# ↑ legacy-DMG'en uden den native menu (bygget til macOS 12): appen viser selv ikonet i menulinjen
+# ↑ legacy-DMG'en (.NET 8 til macOS 10.15–11) og moderne DMG'er pakkes alle uden Swift-menu
 
 # ---- cloudflared (Offentlig adgang kørt i selve Fleetdeck): fast version, tjekket mod Cloudflares offentliggjorte SHA-256
 FROM alpine:3.22 AS cloudflared
@@ -98,6 +102,7 @@ COPY --from=build /out/linuxagent-musl-arm64/fleetdeck-agent ./agent/fleetdeck-a
 COPY --from=build /out/macagent-arm64/fleetdeck-agent ./agent/fleetdeck-agent-mac-arm64
 COPY --from=build /out/macagent-x64/fleetdeck-agent ./agent/fleetdeck-agent-mac-x64
 COPY --from=build /out/macagent-x64-legacy/fleetdeck-agent ./agent/fleetdeck-agent-mac-x64-legacy
+COPY --from=build /out/desktop/ ./agent/
 COPY --from=build /out/dmg/ ./agent/
 COPY deploy/docker/dnsmasq.conf /app/pxe/dnsmasq.conf
 COPY --from=cloudflared /cloudflared /usr/local/bin/cloudflared

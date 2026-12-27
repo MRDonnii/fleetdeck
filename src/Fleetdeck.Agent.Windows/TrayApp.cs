@@ -69,6 +69,7 @@ public sealed class TrayApp : ApplicationContext
         var messages = new ToolStripMenuItem("Beskeder", null, (_, _) => helpdesk.Open());
         m.Items.Add(messages);
         m.Items.Add("Opdatér alt nu", null, (_, _) => Command(new TrayCommand { Action = "upgrade_all" }, admin: false));
+        m.Items.Add("Synkronisér nu", null, (_, _) => Command(new TrayCommand { Action = "sync" }, admin: false));
         var pause = new ToolStripMenuItem("Pause i 1 time", null, (_, _) => Command(new TrayCommand { Action = st?.PausedUntil is null ? "pause" : "resume", Minutes = 60 }, admin: true));
         m.Items.Add(pause);
         // kun mens Fleetdeck har planlagt en genstart/slukning på denne pc
@@ -112,13 +113,17 @@ public sealed class TrayApp : ApplicationContext
     {
         try
         {
-            if (File.Exists(StatusFile)) st = JsonSerializer.Deserialize<TrayStatus>(File.ReadAllText(StatusFile), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            st = File.Exists(StatusFile)
+                ? JsonSerializer.Deserialize<TrayStatus>(File.ReadAllText(StatusFile), TrayBridge.Json)
+                : null;
         }
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { }
         var stale = st is null || DateTime.UtcNow - st.Written > TimeSpan.FromMinutes(5);
+        var hasPlannedPower = !stale && st?.PowerAt is { } pa && pa >= DateTime.UtcNow && st.PowerMode is JobTypes.Reboot or JobTypes.Shutdown;
         // "Anmod om adgang": gul, mens den venter på administratoren; rød, når den er afvist eller udløbet
         var color = !stale && st?.AccessRequest is { } wait ? (AccessStates.Open(wait.State) ? Color.FromArgb(217, 119, 6) : Color.FromArgb(220, 38, 38))
             : stale || st is null || !st.Connected ? Color.FromArgb(220, 38, 38)
+            : hasPlannedPower ? Color.FromArgb(217, 119, 6)
             : st.Job is not null ? Color.FromArgb(37, 99, 235)
             : st.Alerts > 0 || st.PausedUntil is not null || st.Security is not null ? Color.FromArgb(217, 119, 6) : Color.FromArgb(22, 163, 74);
         SetIcon(color);
@@ -128,13 +133,19 @@ public sealed class TrayApp : ApplicationContext
         var job = st?.Job?.Title;
         if (Notifications && job != lastJob)
         {
-            if (job is not null) icon.ShowBalloonTip(4000, "Fleetdeck", job, ToolTipIcon.Info);
-            else if (lastJob is not null) icon.ShowBalloonTip(4000, "Fleetdeck", $"Færdig: {lastJob}", ToolTipIcon.Info);
+            if (job is not null) ShowNotice(4000, "Fleetdeck", job, ToolTipIcon.Info);
+            else if (lastJob is not null) ShowNotice(4000, "Fleetdeck", $"Færdig: {lastJob}", ToolTipIcon.Info);
         }
         lastJob = job;
         PowerCountdown();
         helpdesk.Poll();
         if (form is { IsDisposed: false, Visible: true } && st is not null) form.Show(st);
+    }
+
+    private void ShowNotice(int timeoutMs, string title, string text, ToolTipIcon tipIcon)
+    {
+        helpdesk.ClearBalloon();
+        icon.ShowBalloonTip(timeoutMs, title, text, tipIcon);
     }
 
     /// <summary>Planlagt genstart/slukning: besked straks, og et vindue med nedtælling de sidste 5 minutter.</summary>
@@ -147,11 +158,10 @@ public sealed class TrayApp : ApplicationContext
         }
         var verb = mode == JobTypes.Reboot ? "genstarter" : "slukker";
         icon.Text = $"Fleetdeck – pc'en {verb} kl. {at.ToLocalTime():HH:mm}";
-        SetIcon(Color.FromArgb(217, 119, 6));
         if (toldFor != at)
         {
             toldFor = at;
-            icon.ShowBalloonTip(8000, "Fleetdeck", $"Pc'en {verb} kl. {at.ToLocalTime():HH:mm}. Gem dit arbejde.", ToolTipIcon.Warning);
+            ShowNotice(8000, "Fleetdeck", $"Pc'en {verb} kl. {at.ToLocalTime():HH:mm}. Gem dit arbejde.", ToolTipIcon.Warning);
         }
         if (at - DateTime.UtcNow > TimeSpan.FromMinutes(5)) return;
         if (countdown is { IsDisposed: false }) { countdown.SetTime(at); return; }
@@ -204,12 +214,18 @@ public sealed class TrayApp : ApplicationContext
     /// <summary>En ordre til tjenesten. Administrator-ordrer (pause, udvidelser) skrives med UAC i en mappe, kun administratorer må skrive i.</summary>
     public void Command(TrayCommand c, bool admin)
     {
-        var json = JsonSerializer.Serialize(c, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        var json = JsonSerializer.Serialize(c, TrayBridge.Json);
         if (!admin)
         {
-            try { Directory.CreateDirectory(Path.Combine(Dir, "cmd")); File.WriteAllText(Path.Combine(Dir, "cmd", $"{Guid.NewGuid():N}.json"), json); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { icon.ShowBalloonTip(3000, "Fleetdeck", $"Kunne ikke sende: {e.Message}", ToolTipIcon.Error); return; }
-            icon.ShowBalloonTip(2500, "Fleetdeck", c.Action == "upgrade_all" ? "Opdatér alt er sat i gang" : "Sendt", ToolTipIcon.Info);
+            try { AtomicFile.WriteAllText(Path.Combine(Dir, "cmd", $"{Guid.NewGuid():N}.json"), json); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { ShowNotice(3000, "Fleetdeck", $"Kunne ikke sende: {e.Message}", ToolTipIcon.Error); return; }
+            var note = c.Action switch
+            {
+                "upgrade_all" => "Opdatér alt er sat i gang",
+                "sync" => "Synkronisering er sat i gang",
+                _ => "Sendt",
+            };
+            ShowNotice(2500, "Fleetdeck", note, ToolTipIcon.Info);
             return;
         }
         Elevated($"tray-cmd {Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(json))}");
@@ -224,16 +240,30 @@ public sealed class TrayApp : ApplicationContext
     /// <summary>"tray-cmd": køres med UAC og lægger ordren i administratorernes mappe.</summary>
     public static int WriteAdminCommand(string b64)
     {
-        var json = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(b64));
+        string json;
+        try { json = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(b64)); }
+        catch (FormatException) { return 2; }
         var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Fleetdeck", "cmd");
-        Directory.CreateDirectory(dir);
-        File.WriteAllText(Path.Combine(dir, $"{Guid.NewGuid():N}.json"), json);
+        AtomicFile.WriteAllText(Path.Combine(dir, $"{Guid.NewGuid():N}.json"), json);
         return 0;
     }
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { timer.Dispose(); icon.Visible = false; icon.Dispose(); form?.Dispose(); current?.Dispose(); }
+        if (disposing)
+        {
+            timer.Dispose();
+            icon.Visible = false;
+            icon.Dispose();
+            form?.Dispose();
+            countdown?.Dispose();
+            if (current is not null)
+            {
+                DestroyIcon(current.Handle);
+                current.Dispose();
+                current = null;
+            }
+        }
         base.Dispose(disposing);
     }
 }

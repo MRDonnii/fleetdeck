@@ -232,6 +232,11 @@ public sealed partial class JobRunner(Runner runner, Winget winget, AgentOptions
                 var r = await UsbIpadJobs.Run(j, UsbIo, ct);
                 return new(r.Status, r.ExitCode, r.Output, Ios: r.Ios);
             }
+            case JobTypes.UsbIp:
+            {
+                var (usbOk, usbOut) = await UsbIpWin.RunAction(p.Action ?? UsbIpActions.List, p.BusId, ct);
+                return new(usbOk ? JobStatus.Success : JobStatus.Failed, usbOk ? 0 : 1, usbOut);
+            }
             case JobTypes.BiosSettingsRead or JobTypes.BiosSettingsApply:
             {
                 if (BiosSecret is null) return new(JobStatus.Failed, 1, "Agenten er ikke klar til BIOS-jobs endnu.");

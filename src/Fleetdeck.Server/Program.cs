@@ -366,6 +366,7 @@ app.MapRemoteEndpoints();
 app.MapCheckEndpoints();
 app.MapIpadEndpoints();
 app.MapUsbIpadEndpoints();
+app.MapUsbIpEndpoints();
 app.MapIpadNoWipeEndpoints();
 app.MapPublicAccessEndpoints();
 app.MapTailscaleEndpoints();

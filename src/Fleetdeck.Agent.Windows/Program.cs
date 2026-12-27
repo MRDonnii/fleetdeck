@@ -32,7 +32,9 @@ switch (cmd)
     case "setup": return Setup();
     case "tray": return Tray(showWindow: false);
     case "status": return Tray(showWindow: true);
-    case "tray-cmd": return args.Length > 1 ? TrayApp.WriteAdminCommand(args[1]) : 2;
+    case "tray-cmd":
+        if (!IsAdmin()) { Console.Error.WriteLine("Kræver administrator."); return 1; }
+        return args.Length > 1 ? TrayApp.WriteAdminCommand(args[1]) : 2;
     case "uninstall": return Uninstall();
     case "run": return await RunHost(service: false);
     case "service": return await RunHost(service: true);

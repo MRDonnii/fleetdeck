@@ -48,6 +48,22 @@ public static class MacPaths
     public const string SoftwareUpdatePane = "x-apple.systempreferences:com.apple.Software-Update-Settings.extension";
 }
 
+/// <summary>Stier for Fleetdeck-desktop-appen og agenten på Linux.</summary>
+public static class LinuxApp
+{
+    public const string AgentDir = "/opt/fleetdeck";
+    public const string AgentExe = "/opt/fleetdeck/fleetdeck-agent";
+    public const string DesktopExe = "/opt/fleetdeck/fleetdeck-desktop";
+    public const string TrayDir = "/var/lib/fleetdeck/tray";
+    public const string StatusFile = TrayDir + "/status.json";
+    public const string HelpdeskFile = TrayDir + "/helpdesk.json";
+    public const string UserCmdDir = TrayDir + "/cmd";
+    public const string AdminCmdDir = "/var/lib/fleetdeck/admin-cmd";
+    public const string Log = "/var/log/fleetdeck-agent.log";
+    public const string DesktopEntry = "/usr/share/applications/fleetdeck.desktop";
+    public const string AutostartEntry = "/etc/xdg/autostart/fleetdeck-desktop.desktop";
+}
+
 /// <summary>
 /// Versionsstemplet i den native menu (src/Fleetdeck.MacMenu/main.swift): binæren indeholder <see cref="Marker"/> som tekst.
 /// Hæv tallet i <see cref="Marker"/> (begge steder), når menuen får nye punkter, appen eller tjenesten skal kunne regne med.
@@ -238,7 +254,11 @@ public static class TrayCommands
     /// <summary>Må komme fra brugermappen (uden administrator). Pause og udvidelser kræver administrator. Beskeder: svar, "set" og "send logfiler".
     /// "Hold vågen på strøm" må alle slå til og fra (den virker kun på strøm; på batteri sover Mac'en altid normalt).</summary>
     public static bool UserAllowed(string? action) => action is "upgrade_all" or "sync" or "power_postpone" or "power_now" or "recheck_access" or "keepawake"
-        or "helpdesk_reply" or "helpdesk_read" or "helpdesk_logs";
+        or "helpdesk_reply" or "helpdesk_read" or "helpdesk_logs" or "usb_refresh";
+
+    /// <summary>Ordrer der kræver administrator/PolicyKit (via root-mappen eller pkexec).</summary>
+    public static bool AdminAllowed(string? action) => action is "pause" or "resume" or "extension" or "feature"
+        or "usbip_bind" or "usbip_unbind" or "usbip_attach" or "usbip_detach" or "linux_udev_esp";
 
     public static string Serialize(TrayCommand c) => JsonSerializer.Serialize(c, Json);
 

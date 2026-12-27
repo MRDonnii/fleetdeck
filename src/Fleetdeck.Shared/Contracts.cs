@@ -28,7 +28,9 @@ public static class JobTypes
         BiosUpdate = "bios_update",   // BIOS-opdatering inde fra styresystemet, kun på et udtrykkeligt tryk og aldrig i "Opdatér alt" (BiosUpdateJob)
         UsbDisks = "usb_disks",   // USB-stik med BIOS-opdatering: øjebliksbillede af diskene og vent på et nyt stik (BiosUsbOrder, kun læsning)
         BiosUsbWrite = "bios_usb_write",   // formatér det bekræftede stik og læg BIOS-pakken på (BiosUsb.Write på Linux, BiosUsbWin.Write på Windows, BiosUsbMac.Write på Mac)
-        SpareCard = "spare_card";   // kun Raspberry Pi: natlig kopi af hele systemet til reservekortet i en USB-kortlæser (SpareCard.Run)
+        SpareCard = "spare_card",   // kun Raspberry Pi: natlig kopi af hele systemet til reservekortet i en USB-kortlæser (SpareCard.Run)
+        UsbIp = "usbip",   // USB/IP pass-through (bind, unbind, attach, detach, list)
+        PiSdWrite = "pi_sd_write";   // skriv Raspberry Pi-image til et bekræftet USB SD-kort
 
     /// <summary>Job, der ikke må kopieres med "Prøv igen": de hører til en kørsel/session og startes forfra fra BIOS-siden.</summary>
     public static readonly string[] NoRetry = [BiosUpdate, BiosSettingsApply, BiosUsbWrite, UsbDisks];
@@ -404,6 +406,10 @@ public sealed class JobParams
     public BiosUpdateOrder? BiosUpdate { get; set; }
     /// <summary>usb_disks og bios_usb_write: guidens session, det bekræftede stik og pakken.</summary>
     public BiosUsbOrder? BiosUsb { get; set; }
+    // USB/IP pass-through
+    public string? BusId { get; set; }
+    public string? Host { get; set; }
+    public int? UsbPort { get; set; }
 }
 
 public sealed class JobStartResponse
@@ -622,6 +628,8 @@ public sealed class HealthReport
     public MacAccessInfo? MacAccess { get; set; }
     /// <summary>macOS: Fleetdeck.app og menulinjen hos brugeren på skærmen (null = ikke en Mac / ældre agent).</summary>
     public MacMenuInfo? MacMenu { get; set; }
+    /// <summary>USB/IP pass-through tilstand på maskinen (null = ikke indsamlet).</summary>
+    public UsbIpState? UsbIp { get; set; }
 }
 
 /// <summary>macOS: er Fleetdeck.app og menulinjen lagt på, og kører ikonet hos brugeren på skærmen?</summary>

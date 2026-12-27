@@ -18,9 +18,12 @@ public sealed class TrayBridge(AgentOptions opt, ILogger<TrayBridge> log)
     public string StatusFile => Path.Combine(opt.UserWork, "status.json");
     public string AdminCmdDir => Path.Combine(opt.Dir, "cmd");
     public string UserCmdDir => Path.Combine(opt.UserWork, "cmd");
-    public static string ExePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Fleetdeck", "Fleetdeck.exe");
+    public static string ExePath => Path.Combine(Installer.InstallDir, "Fleetdeck.exe");
+    public static string DesktopExePath => Path.Combine(Installer.InstallDir, "Fleetdeck.Desktop.exe");
 
     public TrayStatus Status { get; } = new();
+    private readonly object _writeLock = new();
+    public object SyncRoot => _writeLock;
     private readonly Dictionary<uint, DateTime> _tried = [];
     private bool _shortcut;
 
@@ -29,15 +32,15 @@ public sealed class TrayBridge(AgentOptions opt, ILogger<TrayBridge> log)
 
     public void Write()
     {
-        try
+        lock (_writeLock)
         {
-            Status.Written = DateTime.UtcNow;
-            Directory.CreateDirectory(opt.UserWork);
-            var tmp = StatusFile + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(Status, Json));
-            File.Move(tmp, StatusFile, true);
+            try
+            {
+                Status.Written = DateTime.UtcNow;
+                AtomicFile.WriteAllText(StatusFile, JsonSerializer.Serialize(Status, Json));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { log.LogDebug("status.json: {Msg}", e.Message); }
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { log.LogDebug("status.json: {Msg}", e.Message); }
     }
 
     /// <summary>Henter ordrer fra begge mapper (og sletter dem). Brugermappen må kun bede om "opdatér nu" og "synkronisér".</summary>
@@ -56,8 +59,11 @@ public sealed class TrayBridge(AgentOptions opt, ILogger<TrayBridge> log)
                     {
                         if (File.GetAttributes(f).HasFlag(FileAttributes.ReparsePoint)) continue;   // aldrig gennem en genvej (slettes i finally)
                         var c = JsonSerializer.Deserialize<TrayCommand>(File.ReadAllText(f), Json);
-                        if (c is not null && (admin || c.Action is "upgrade_all" or "sync" or "power_postpone" or "power_now" or "helpdesk_reply" or "helpdesk_read" or "helpdesk_logs")) list.Add(c);
-                        else if (c is not null) log.LogWarning("Ordre '{Action}' fra brugermappen afvist (kræver administrator)", c.Action);
+                        var allowed = admin
+                            ? TrayCommands.AdminAllowed(c?.Action) || TrayCommands.UserAllowed(c?.Action)
+                            : TrayCommands.UserAllowed(c?.Action);
+                        if (c is not null && allowed) list.Add(c);
+                        else if (c is not null) log.LogWarning("Ordre '{Action}' fra {Dir} afvist (kræver administrator)", c.Action, admin ? "admin-mappen" : "brugermappen");
                     }
                     catch (JsonException) { }
                     finally { try { File.Delete(f); } catch (IOException) { } }
@@ -68,12 +74,17 @@ public sealed class TrayBridge(AgentOptions opt, ILogger<TrayBridge> log)
         return list;
     }
 
-    private void EnsureShortcut()
+    public void RefreshShortcut() { _shortcut = false; EnsureShortcut(force: true); }
+
+    private void EnsureShortcut(bool force = false)
     {
-        if (_shortcut) return;
+        if (_shortcut && !force) return;
         _shortcut = true;
-        if (File.Exists(ShortcutPath)) return;
-        var ps = $"$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{ShortcutPath}'); $s.TargetPath='{ExePath}'; $s.Arguments='status'; " +
+        var hasDesktop = File.Exists(DesktopExePath);
+        if (!force && File.Exists(ShortcutPath)) return;
+        var target = hasDesktop ? DesktopExePath : ExePath;
+        var args = hasDesktop ? "" : "status";
+        var ps = $"$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{ShortcutPath}'); $s.TargetPath='{target}'; $s.Arguments='{args}'; " +
                  $"$s.IconLocation='{ExePath},0'; $s.Description='Fleetdeck – status for denne pc'; $s.Save()";
         try
         {
@@ -85,14 +96,17 @@ public sealed class TrayBridge(AgentOptions opt, ILogger<TrayBridge> log)
     }
 
     /// <summary>Ikonet starter ved login for alle brugere (kan slås fra pr. bruger), og startes nu for den, der er logget ind.</summary>
-    public void EnsureTray()
+    public void EnsureTray(bool forceNow = false)
     {
-        if (!AgentOptions.IsSystem || !File.Exists(ExePath)) return;
+        if (!AgentOptions.IsSystem) return;
+        var hasDesktop = File.Exists(DesktopExePath);
+        var hasAgent = File.Exists(ExePath);
+        if (!hasDesktop && !hasAgent) return;
+        var launchCmd = hasDesktop ? $"\"{DesktopExePath}\" --tray" : $"\"{ExePath}\" tray";
         try
         {
             using var run = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Run", writable: true);
-            var want = $"\"{ExePath}\" tray";
-            if (run is not null && run.GetValue("Fleetdeck") as string != want) run.SetValue("Fleetdeck", want);
+            if (run is not null && run.GetValue("Fleetdeck") as string != launchCmd) run.SetValue("Fleetdeck", launchCmd);
         }
         catch (Exception e) when (e is UnauthorizedAccessException or System.Security.SecurityException or IOException) { log.LogDebug("Run-nøgle: {Msg}", e.Message); }
         // brugermapperne til ordrer og output: brugere må kun oprette filer dér (ingen mapper, ingen genveje)
@@ -101,11 +115,15 @@ public sealed class TrayBridge(AgentOptions opt, ILogger<TrayBridge> log)
         // ikonet startes igen, hvis det er lukket (højst hvert 2. minut); har brugeren slået det fra, lukker det straks selv
         var session = Native.WTSGetActiveConsoleSessionId();
         if (session == 0xFFFFFFFF || Native.ConsoleUser() is null) return;
-        if (_tried.TryGetValue(session, out var last) && DateTime.UtcNow - last < TimeSpan.FromMinutes(2)) return;
-        var running = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(ExePath)).Any(p => { try { return p.SessionId == session; } catch { return false; } finally { p.Dispose(); } });
+        if (!forceNow && _tried.TryGetValue(session, out var last) && DateTime.UtcNow - last < TimeSpan.FromMinutes(2)) return;
+        var running = IsProcessInSession(Path.GetFileNameWithoutExtension(DesktopExePath), session)
+            || IsProcessInSession(Path.GetFileNameWithoutExtension(ExePath), session);
         if (running) return;
         _tried[session] = DateTime.UtcNow;
-        try { Native.RunAsConsoleUser($"\"{ExePath}\" tray", false, TimeSpan.Zero, Path.GetDirectoryName(ExePath), wait: false); log.LogInformation("Ikonet i proceslinjen er startet for brugeren"); }
+        try { Native.RunAsConsoleUser(launchCmd, false, TimeSpan.Zero, Installer.InstallDir, wait: false); log.LogInformation("Ikonet i proceslinjen er startet for brugeren"); }
         catch (System.ComponentModel.Win32Exception e) { log.LogDebug("Ikon: {Msg}", e.Message); }
     }
+
+    private static bool IsProcessInSession(string processName, uint session) =>
+        Process.GetProcessesByName(processName).Any(p => { try { return p.SessionId == session; } catch { return false; } finally { p.Dispose(); } });
 }

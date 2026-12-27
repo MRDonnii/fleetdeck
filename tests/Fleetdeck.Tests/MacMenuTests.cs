@@ -117,19 +117,17 @@ public class MacMenuTests
     }
 
     [Fact]
-    public void ReleaseBuildsTheSwiftMenuOnMacOsAndRequiresIt()
+    public void ReleaseBuildsUnifiedAvaloniaDesktopForAllPlatformsWithoutSwiftRunner()
     {
         var wf = Repo(".github/workflows/release-image.yml");
-        Assert.Contains("runs-on: macos-latest", wf);
-        Assert.Contains("swiftc -O", wf);
-        Assert.Contains("codesign --force -s -", wf);
-        Assert.Contains("needs: [macmenu, test]", wf);   // billedet bygges først, når menuen og testene (tests.yml) er grønne
+        Assert.DoesNotContain("runs-on: macos-latest", wf);
+        Assert.DoesNotContain("swiftc -O", wf);
         Assert.Contains("uses: ./.github/workflows/tests.yml", wf);
-        Assert.Contains("REQUIRE_MAC_MENU=1", wf);
+        Assert.Contains("needs: [test]", wf);
         var df = Repo("Dockerfile");
-        Assert.Contains("ARG REQUIRE_MAC_MENU=0", df);
-        Assert.Contains("$MA --out /out/dmg/Fleetdeck-mac-arm64.dmg", df);
-        Assert.Contains("$MX --out /out/dmg/Fleetdeck-mac-x64.dmg", df);
+        Assert.Contains("src/Fleetdeck.Desktop/Fleetdeck.Desktop.csproj", df);
+        Assert.Contains("Fleetdeck-mac-arm64.dmg", df);
+        Assert.Contains("Fleetdeck-mac-x64.dmg", df);
         // serveren signerer disk-imaget, så agenten kan opdatere appen
         Assert.Contains("keys.For(dmg)", Repo("src/Fleetdeck.Server/Endpoints/AgentEndpoints.cs"));
     }

@@ -104,14 +104,22 @@ public static class MacAppSync
             }
             else
             {
-                // forældet (fx håndbygget med swiftc uden "Skriv til support…"): væk med den, så appens egen menu tager over
-                foreach (var stale in new[] { MacPaths.LegacyNativeMenu, MacPaths.NativeMenu })
-                    if (File.Exists(stale) && !MacMenuStamp.IsCurrent(stale))
-                    {
-                        if (stale == MacPaths.NativeMenu) Directory.Delete(MacPaths.NativeMenuApp, true); else File.Delete(stale);
-                        Log.Info("En forældet FleetdeckMenu er fjernet – Fleetdeck.app viser selv menuen i menulinjen");
-                        changed = true;
-                    }
+                // Appen viser selv menulinjen (Avalonia Fleetdeck.Desktop uden Resources/menu/FleetdeckMenu) –
+                // eller en ældre bundle uden gyldig native menu: fjern enhver gammel FleetdeckMenu-hjælper, så
+                // LaunchAgent skifter til /Applications/Fleetdeck.app/Contents/MacOS/Fleetdeck --tray.
+                var removeAll = !File.Exists(bundled);
+                if (Directory.Exists(MacPaths.NativeMenuApp) && (removeAll || !MacMenuStamp.IsCurrent(MacPaths.NativeMenu)))
+                {
+                    Directory.Delete(MacPaths.NativeMenuApp, true);
+                    Log.Info("Tidligere FleetdeckMenu.app er fjernet – Fleetdeck.app viser selv menuen i menulinjen");
+                    changed = true;
+                }
+                if (File.Exists(MacPaths.LegacyNativeMenu) && (removeAll || !MacMenuStamp.IsCurrent(MacPaths.LegacyNativeMenu)))
+                {
+                    File.Delete(MacPaths.LegacyNativeMenu);
+                    Log.Info("Tidligere FleetdeckMenu er fjernet – Fleetdeck.app viser selv menuen i menulinjen");
+                    changed = true;
+                }
             }
             var plist = MacInstall.MenuBarAgentPlist(appBundle);
             if (!File.Exists(MacPaths.MenuBarPlist) || File.ReadAllText(MacPaths.MenuBarPlist) != plist)

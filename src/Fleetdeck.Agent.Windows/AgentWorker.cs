@@ -12,6 +12,8 @@ public sealed class AgentWorker(AgentOptions opt, IHttpClientFactory httpFactory
     private readonly SemaphoreSlim _wake = new(0, 1);
     private HubConnection? _hub;
     private string _myVersion = "";
+    private volatile UsbIpState? _lastUsbIp;
+    private volatile IReadOnlyList<IosDeviceInfo> _lastIpads = [];
 
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
@@ -49,10 +51,16 @@ public sealed class AgentWorker(AgentOptions opt, IHttpClientFactory httpFactory
         helpdesk.CollectLogs = ct => logs.Build("sendt af brugeren", ct);
         // iPad via USB: vagten kigger kun efter iPads, når udvidelsen er installeret
         if (opt.IsService && !opt.Once && !opt.DryRun)
-            _ = Task.Run(() => new UsbIpadWatcher((r, ct) => api.Post("/api/agent/usb-ipads", r, ct), msg => log.LogInformation("{Msg}", msg)).Run(stop), stop);
+            _ = Task.Run(() => new UsbIpadWatcher((r, ct) =>
+            {
+                _lastIpads = r.Devices;
+                WriteTrayStatus();
+                return api.Post("/api/agent/usb-ipads", r, ct);
+            }, msg => log.LogInformation("{Msg}", msg)).Run(stop), stop);
         if (!opt.Once) _ = ConnectHub(cfg, stop);
         tray.Status.Machine = Environment.MachineName;
         tray.Status.Server = cfg.Server;
+        tray.Status.Platform = Platforms.Windows;
         tray.Status.Version = typeof(AgentWorker).Assembly.GetName().Version?.ToString(3) ?? _myVersion;
         if (opt.IsService) _ = CommandLoop(api, cfg, stop);
         var extAt = DateTime.MinValue;
@@ -99,7 +107,7 @@ public sealed class AgentWorker(AgentOptions opt, IHttpClientFactory httpFactory
                     try { st.Extensions = await api.Get<List<ExtensionView>>("/api/agent/extensions", stop); extAt = DateTime.UtcNow; }
                     catch (Exception e) when (e is HttpRequestException or System.Text.Json.JsonException) { }
                 }
-                tray.Write();
+                await RefreshUsbTrayStatusAsync(stop);
                 if (opt.IsService) tray.EnsureTray();
                 // Beskeder: nye beskeder til brugeren (kun fra et godkendt svar) og svar, der ikke nåede frem før
                 if (opt.IsService && gate.Trusted) { await helpdesk.Deliver(api, r.Helpdesk, stop); await helpdesk.Flush(api, stop); }
@@ -123,6 +131,7 @@ public sealed class AgentWorker(AgentOptions opt, IHttpClientFactory httpFactory
                 if (opt.IsService && !opt.Once && !opt.DryRun && gate.Trusted)
                     printers.Scout(r.PrinterSearchAt, ct => SendHealth(api, cfg, ct), stop);   // find printere på netværket, når Fleetdeck søger
                 if (opt.IsService && r.AgentVersion.Length > 0 && r.AgentVersion != _myVersion && await UpdateSelf(api, cfg, r.AgentVersion, gate.AgentSha256, stop)) return;
+                if (opt.IsService && !opt.DryRun) await DesktopSync.Tick(api, cfg, tray, log, stop);
                 if (opt.IsService && await MoveServer(cfg, http, r.ServerUrl, gate.Pinned ? gate.TlsPin : null, stop)) return;
                 // en ny agentversion kan have nye tjek (fx AMD-driveren): send inventar med det samme i stedet for at vente op til 6 timer
                 if (r.InventoryDue || NewVersionSinceInventory()) { await SendInventory(api, stop); MarkInventoryVersion(); }
@@ -382,10 +391,27 @@ public sealed class AgentWorker(AgentOptions opt, IHttpClientFactory httpFactory
                         case "helpdesk_reply" or "helpdesk_read" or "helpdesk_logs":
                             await helpdesk.Handle(api, c, stop);
                             break;
+                        case "usb_refresh":
+                            await RefreshUsbTrayStatusAsync(stop);
+                            continue;
+                        case "usbip_bind":
+                        {
+                            var (ok, outMsg) = await UsbIpWin.RunAction(UsbIpActions.Bind, c.BusId, stop);
+                            log.LogInformation("USB/IP del {BusId}: {Ok} ({Msg})", c.BusId, ok, outMsg);
+                            await RefreshUsbTrayStatusAsync(stop);
+                            continue;
+                        }
+                        case "usbip_unbind":
+                        {
+                            var (ok, outMsg) = await UsbIpWin.RunAction(UsbIpActions.Unbind, c.BusId, stop);
+                            log.LogInformation("USB/IP frigiv {BusId}: {Ok} ({Msg})", c.BusId, ok, outMsg);
+                            await RefreshUsbTrayStatusAsync(stop);
+                            continue;
+                        }
                         case "upgrade_all" or "sync" or "extension":
                             await api.Post("/api/agent/action", new AgentActionRequest { Action = c.Action, Id = c.Id }, stop);
                             if (c.Action == "extension") tray.Status.Extensions.Where(e => e.Id == c.Id).ToList().ForEach(e => e.Pending = true);
-                            tray.Write();
+                            WriteTrayStatus();
                             break;
                     }
                 }
@@ -433,6 +459,7 @@ public sealed class AgentWorker(AgentOptions opt, IHttpClientFactory httpFactory
         // afinstalleret fra programlisten: send inventaret med det samme, så programmet forsvinder fra listen
         if (j.Type == JobTypes.RemoveApp && res.Status is JobStatus.Success or JobStatus.Failed && jobs.SendInventory is { } si)
             try { await si(stop); } catch (Exception e) when (e is HttpRequestException or IOException) { log.LogDebug("Inventar: {Msg}", e.Message); }
+        if (j.Type == JobTypes.UsbIp) await RefreshUsbTrayStatusAsync(stop);
         if (res.Status == JobStatus.WaitingUser) return Next.Wait;
         if (res.After is null) return Next.Continue;
         await res.After();
@@ -476,12 +503,16 @@ public sealed class AgentWorker(AgentOptions opt, IHttpClientFactory httpFactory
         h.NetPrinters = printers.Net;
         h.NetPrintersAt = printers.NetAt;
         if (opt.IsService)
+        {
             try { h.Remote = await Task.Run(() => RemoteDesk.Ensure(cfg, opt.ConfigFile), ct); }
             catch (Exception e) when (e is not OperationCanceledException) { log.LogWarning("Fjernskrivebord: {Msg}", e.Message); }
             try { h.Autostart = await Task.Run(Autostart.Ensure, ct); if (h.Autostart.Fixed is { } fx) log.LogInformation("Opstart rettet: {Fix}", fx); }
             catch (Exception e) when (e is not OperationCanceledException) { log.LogWarning("Opstart: {Msg}", e.Message); }
             try { h.Amt = await Amt.Info(ct: ct); }   // Intel AMT: kun på maskiner, der har det
             catch (Exception e) when (e is not OperationCanceledException) { log.LogWarning("Intel AMT: {Msg}", e.Message); }
+        }
+        try { h.UsbIp = await Task.Run(UsbIpWin.Collect, ct); }
+        catch (Exception e) when (e is not OperationCanceledException) { log.LogWarning("USB/IP: {Msg}", e.GetType().Name); }
         DiskCrypto.Snapshot? enc = null;
         if (opt.IsService)
             try { enc = await DiskCrypto.Collect(ct); h.Encryption = enc?.Info; }   // BitLocker (kun som SYSTEM)
@@ -518,6 +549,25 @@ public sealed class AgentWorker(AgentOptions opt, IHttpClientFactory httpFactory
             log.LogInformation("Gendannelsesnøgler gemt i Fleetdeck ({N} drev)", enc.Keys.Select(k => k.Volume).Distinct().Count());
         }
         catch (HttpRequestException e) { log.LogWarning("Gendannelsesnøgler blev ikke sendt: {Msg}", e.StatusCode?.ToString() ?? e.GetType().Name); }
+    }
+
+    private async Task RefreshUsbTrayStatusAsync(CancellationToken ct)
+    {
+        try { _lastUsbIp = await Task.Run(UsbIpWin.Collect, ct); }
+        catch (Exception e) when (e is not OperationCanceledException) { log.LogDebug("USB/IP: {Msg}", e.Message); }
+        WriteTrayStatus();
+    }
+
+    private void WriteTrayStatus()
+    {
+        var (usbDevices, usbIpSummary) = UsbIpWin.BuildTrayUsbList(_lastUsbIp, _lastIpads);
+        lock (tray.SyncRoot)
+        {
+            tray.Status.Platform = Platforms.Windows;
+            tray.Status.UsbDevices = usbDevices;
+            tray.Status.UsbIp = usbIpSummary;
+            tray.Write();
+        }
     }
 
     private string InventoryVersionFile => Path.Combine(opt.Dir, "inventory-version.txt");

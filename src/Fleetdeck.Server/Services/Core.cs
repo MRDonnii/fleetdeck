@@ -52,8 +52,8 @@ public static class Crypto
 public sealed class Paths
 {
     public Paths() { }
-    /// <summary>Til test: data og WinSetup-sharet i en midlertidig mappe.</summary>
-    public Paths(string data, string winSetup) { Data = data; WinSetup = winSetup; }
+    /// <summary>Til test: data, WinSetup-sharet og evt. agent-mappe i en midlertidig mappe.</summary>
+    public Paths(string data, string winSetup, string? agentDir = null) { Data = data; WinSetup = winSetup; if (agentDir is not null) AgentDir = agentDir; }
     public string Data { get; } = Environment.GetEnvironmentVariable("DATA_DIR") ?? Path.Combine(AppContext.BaseDirectory, "data");
     public string WinSetup { get; } = Environment.GetEnvironmentVariable("WINSETUP_DIR") ?? "/winsetup";
     public string AgentDir { get; } = Environment.GetEnvironmentVariable("AGENT_DIR") ?? Path.Combine(AppContext.BaseDirectory, "agent");

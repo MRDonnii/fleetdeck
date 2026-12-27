@@ -220,6 +220,40 @@ public sealed class AgentBinary(Paths paths)
         return File.Exists(p) ? p : null;
     }
 
+    /// <summary>Samlet Avalonia-desktop-klient (Windows .exe eller Linux x64/arm64) til auto-synk og installation.</summary>
+    public static (string? File, string? Download) DesktopFile(string? platform, string? arch) => platform switch
+    {
+        Platforms.Linux => NormalizeArch(arch) switch
+        {
+            "arm64" => ("fleetdeck-desktop-arm64", "fleetdeck-desktop"),
+            "x64" => ("fleetdeck-desktop", "fleetdeck-desktop"),
+            _ => (null, null),
+        },
+        null or "" or Platforms.Windows => ("Fleetdeck.Desktop.exe", "Fleetdeck.Desktop.exe"),
+        _ => (null, null),
+    };
+
+    public string? DesktopPathFor(string? platform, string? arch)
+    {
+        var (file, _) = DesktopFile(platform, arch);
+        if (file is null) return null;
+        var p = Path.Combine(paths.AgentDir, file);
+        return File.Exists(p) ? p : null;
+    }
+
+    public string DesktopVersionFor(string? platform, string? arch = null)
+    {
+        var p = DesktopPathFor(platform, arch);
+        if (p is null) return "";
+        var mt = File.GetLastWriteTimeUtc(p);
+        lock (_linuxCache)
+            if (_linuxCache.TryGetValue(p, out var c) && c.Mtime == mt) return c.Hash;
+        using var fs = File.OpenRead(p);
+        var h = Convert.ToHexStringLower(SHA256.HashData(fs))[..12];
+        lock (_linuxCache) _linuxCache[p] = (mt, h);
+        return h;
+    }
+
     public static string NormalizeArch(string? arch) => (arch ?? "").ToLowerInvariant() switch
     {
         "arm64" or "aarch64" => "arm64",

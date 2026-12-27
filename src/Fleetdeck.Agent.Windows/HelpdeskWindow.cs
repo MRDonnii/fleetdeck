@@ -264,15 +264,19 @@ public sealed class MessageWindow : Form
     }
 
     /// <summary>Skærmbillede af alle skærme (uden dette vindue), nedskaleret og gemt som JPEG. Null, hvis det ikke kunne tages.</summary>
-    public byte[]? CaptureScreen()
+    public async Task<byte[]?> CaptureScreenAsync(bool restoreVisible = true)
     {
-        var was = Opacity;
+        var wasVisible = Visible;
         try
         {
-            Opacity = 0; Application.DoEvents(); Thread.Sleep(250);
+            if (wasVisible) Hide();
+            await Task.Delay(250);
             return CaptureAll();
         }
-        finally { Opacity = was; }
+        finally
+        {
+            if (restoreVisible && wasVisible && !IsDisposed) Show();
+        }
     }
 
     public static byte[]? CaptureAll()
@@ -303,13 +307,18 @@ public sealed class HelpdeskTray
 {
     private const string MessageTitle = "Besked fra ";
     private readonly NotifyIcon icon;
+    private bool lastBalloonWasHelpdesk;
+    private bool busy;
 
     public HelpdeskTray(NotifyIcon icon)
     {
         this.icon = icon;
         // et klik på notifikationen "Besked fra …" åbner samtalen – og giver vinduet lov til at tage fokus, så man kan skrive med det samme
-        icon.BalloonTipClicked += (_, _) => { if (icon.BalloonTipTitle.StartsWith(MessageTitle, StringComparison.Ordinal)) Open(); };
+        icon.BalloonTipClicked += (_, _) => { if (lastBalloonWasHelpdesk) { lastBalloonWasHelpdesk = false; Open(); } };
+        icon.BalloonTipClosed += (_, _) => lastBalloonWasHelpdesk = false;
     }
+
+    public void ClearBalloon() => lastBalloonWasHelpdesk = false;
 
     private static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Fleetdeck", "userwork");
     private static string InboxFile => Path.Combine(Dir, "helpdesk.json");
@@ -331,6 +340,7 @@ public sealed class HelpdeskTray
     /// <summary>Kaldes hvert 3. sekund fra ikonet. Vinduet bygges kun om, når samtalen er ændret – ellers opdateres kun linjen under svarfeltet.</summary>
     public void Poll()
     {
+        if (busy) return;
         var changed = false;
         try
         {
@@ -350,6 +360,7 @@ public sealed class HelpdeskTray
         var fresh = inbox.Unread.Where(l => announced.Add(l.Id)).ToList();
         if (fresh.Count > 0)
         {
+            lastBalloonWasHelpdesk = true;
             icon.ShowBalloonTip(8000, $"{MessageTitle}{Sender}", HelpdeskText.Preview(fresh[^1].Text, 200), ToolTipIcon.Info);
             // skriver brugeren en ny sag, lukkes den ikke midt i det: beskeden vises bagefter
             if (composing && win is { IsDisposed: false }) { waiting = true; return; }
@@ -369,7 +380,7 @@ public sealed class HelpdeskTray
         win = new MessageWindow($"{MessageTitle}{Sender}", new MessageWindowOptions
         {
             Sub = o.Sub, Conversation = inbox.Lines, Actions = o.Actions, State = o.State,
-            Send = (text, withShot) => Reply(text, withShot, LastFromSupport, null),
+            Send = (text, withShot) => _ = ReplyAsync(text, withShot, LastFromSupport, null),
             SendLogs = text => Logs(text, LastFromSupport),
         });
         Show();
@@ -386,12 +397,13 @@ public sealed class HelpdeskTray
         void Sent(string what)
         {
             me?.Close();
+            lastBalloonWasHelpdesk = false;
             icon.ShowBalloonTip(4000, "Fleetdeck", $"{what} Du får svar her.", ToolTipIcon.Info);
         }
         me = win = new MessageWindow("Skriv til support", new MessageWindowOptions
         {
             Sub = "Beskriv problemet. Pc'ens navn, Windows-version, oppetid og seneste fejl sendes med.", ReplyHint = "Hvad er der galt? (Enter sender, Skift+Enter giver ny linje)", SendLabel = "Send",
-            Send = (text, withShot) => { Reply(text, withShot, null, null); Sent("Sendt."); },
+            Send = (text, withShot) => _ = ReplyAsync(text, withShot, null, null, () => Sent("Sendt.")),
             SendLogs = text => { Logs(text, null); Sent("Logfilerne sendes."); },
             Actions = [new MessageAction("Annullér", () => { })],
         });
@@ -424,7 +436,7 @@ public sealed class HelpdeskTray
                 {
                     var text = win?.ReplyText ?? ""; var withShot = win?.WantsScreenshot == true;
                     win?.ClearReply();
-                    Reply(text, withShot, ask.Id, idx);
+                    _ = ReplyAsync(text, withShot, ask.Id, idx);
                 }, Primary: i == 0, Close: false));
             }
         else actions.Add(new MessageAction("Luk", () => { }));
@@ -443,19 +455,40 @@ public sealed class HelpdeskTray
         Write(new TrayCommand { Action = "helpdesk_read", Ids = ids });
     }
 
-    private void Reply(string text, bool withShot, int? replyTo, int? button)
+    private async Task ReplyAsync(string text, bool withShot, int? replyTo, int? button, Action? after = null)
     {
+        if (busy) return;
         string? file = null;
-        if (withShot && (win is { IsDisposed: false } w ? w.CaptureScreen() : MessageWindow.CaptureAll()) is { } jpg)
+        if (withShot)
         {
-            file = $"{Guid.NewGuid():N}.jpg";
-            try { Directory.CreateDirectory(CmdDir); File.WriteAllBytes(Path.Combine(CmdDir, file), jpg); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { file = null; }
+            busy = true;
+            try
+            {
+                var jpg = win is { IsDisposed: false } w ? await w.CaptureScreenAsync(restoreVisible: after is null) : MessageWindow.CaptureAll();
+                if (jpg is not null)
+                {
+                    file = $"{Guid.NewGuid():N}.jpg";
+                    try { Directory.CreateDirectory(CmdDir); File.WriteAllBytes(Path.Combine(CmdDir, file), jpg); }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { file = null; }
+                }
+            }
+            finally { busy = false; }
         }
         // vis svaret med det samme; tjenesten skriver samtalen igen, når det er sendt
         var mine = inbox.AddMine("", text, replyTo, button, file is not null, DateTime.UtcNow);
-        if (mine.Text.Length == 0 && file is null) { inbox.Lines.Remove(mine); return; }
-        if (!Write(new TrayCommand { Action = "helpdesk_reply", Text = text, ReplyTo = replyTo, Button = button, File = file })) { inbox.Lines.Remove(mine); return; }
+        if (mine.Text.Length == 0 && file is null)
+        {
+            inbox.Lines.Remove(mine);
+            if (after is not null && win is { IsDisposed: false } && !win.Visible) win.Show();
+            return;
+        }
+        if (!Write(new TrayCommand { Action = "helpdesk_reply", Text = text, ReplyTo = replyTo, Button = button, File = file }))
+        {
+            inbox.Lines.Remove(mine);
+            if (after is not null && win is { IsDisposed: false } && !win.Visible) win.Show();
+            return;
+        }
+        after?.Invoke();
         if (win is { IsDisposed: false } && !composing) win.Update(Options());
     }
 
@@ -467,19 +500,17 @@ public sealed class HelpdeskTray
         if (win is { IsDisposed: false } && !composing) win.Update(Options());
     }
 
-    /// <summary>Ordren skrives som .tmp og omdøbes til .json, når den er færdig, så tjenesten aldrig læser en halv ordre.</summary>
+    /// <summary>Ordren skrives atomisk til cmd-mappen, så tjenesten aldrig læser en halv ordre.</summary>
     private bool Write(TrayCommand c)
     {
         try
         {
-            Directory.CreateDirectory(CmdDir);
-            var name = Path.Combine(CmdDir, $"{Guid.NewGuid():N}");
-            File.WriteAllText(name + ".tmp", JsonSerializer.Serialize(c, Json));
-            File.Move(name + ".tmp", name + ".json");
+            AtomicFile.WriteAllText(Path.Combine(CmdDir, $"{Guid.NewGuid():N}.json"), JsonSerializer.Serialize(c, Json));
             return true;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
+            lastBalloonWasHelpdesk = false;
             icon.ShowBalloonTip(4000, "Fleetdeck", $"Kunne ikke sende: {e.Message}", ToolTipIcon.Error);
             win?.SetState($"Kunne ikke sendes: {e.Message}");
             return false;

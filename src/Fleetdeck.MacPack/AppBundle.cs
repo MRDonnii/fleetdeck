@@ -36,7 +36,7 @@ public static class AppBundle
         // for at appen bare ikke starter: 12.0 for .NET 10-bygget, 10.15 for legacy-bygget (.NET 8)
         o = o with { MinimumSystem = MinimumSystemFor(File.ReadAllBytes(exe), o.MinimumSystem) };
         File.WriteAllText(Path.Combine(contents, "Info.plist"), InfoPlist(o), new UTF8Encoding(false));
-        if (o.MenuDir is not null) AddMenu(o.MenuDir, res);
+        if (!string.IsNullOrWhiteSpace(o.MenuDir)) AddMenu(o.MenuDir, res);
         Sign(o.OutApp, o.BundleId, o.Executable);
         if (!OperatingSystem.IsWindows())
         {
@@ -45,8 +45,8 @@ public static class AppBundle
     }
 
     /// <summary>
-    /// Den native menu (FleetdeckMenu, bygget og ad hoc-signeret med swiftc af CI på macOS) i Resources/menu – agenten lægger den
-    /// i /usr/local/fleetdeck/menu. En menu uden det rigtige versionsstempel afvises, så en gammel binær aldrig kommer med i pakken.
+    /// Valgfri native menu (FleetdeckMenu) i Resources/menu – udelades når Avalonia selv ejer macOS-menulinjen.
+    /// En menu uden det rigtige versionsstempel afvises, så en gammel binær aldrig kommer med i pakken.
     /// </summary>
     public static void AddMenu(string menuDir, string resourcesDir)
     {

@@ -162,6 +162,17 @@ public static partial class AgentEndpoints
                 ctx.Response.Headers[AgentSigning.SignatureHeader] = ds;
                 return Results.File(dmg, "application/x-apple-diskimage", name);
             }
+            // Samlet Avalonia-desktop-klient (Windows .exe / Linux x64+arm64): signeret som agentfilen til automatisk opdatering
+            if (kind == "desktop")
+            {
+                var dp = bin.DesktopPathFor(platform, arch);
+                var (_, dlName) = AgentBinary.DesktopFile(platform, arch);
+                if (dp is null || dlName is null) return Results.NotFound($"Desktop-klienten til {platform ?? Platforms.Windows} ({AgentBinary.NormalizeArch(arch)}) er ikke bygget ind i serveren");
+                var (dh, ds) = keys.For(dp);
+                ctx.Response.Headers[AgentSigning.HashHeader] = dh;
+                ctx.Response.Headers[AgentSigning.SignatureHeader] = ds;
+                return Results.File(dp, "application/octet-stream", dlName);
+            }
             var unix = platform is Platforms.Linux or Platforms.Mac;
             var path = unix ? bin.UnixPathFor(platform, arch) : bin.ExePath;
             if (path is null)
@@ -176,7 +187,8 @@ public static partial class AgentEndpoints
         // Serverens offentlige nøgle (agenterne husker den ved første kontakt)
         app.MapGet("/api/agent/signing-key", (SigningKeys keys) => Results.Text(keys.PublicPem, "application/x-pem-file"));
 
-        app.MapGet("/api/agent/version", (string? platform, string? arch, AgentBinary bin) => new { version = bin.VersionFor(platform, arch) });
+        app.MapGet("/api/agent/version", (string? platform, string? arch, string? kind, AgentBinary bin) =>
+            new { version = kind == "desktop" ? bin.DesktopVersionFor(platform, arch) : bin.VersionFor(platform, arch) });
 
         // Downloadsiden (/hent, uden login): hvilke agenter kan hentes, og hvilken adresse skal de forbinde til
         app.MapGet("/api/agent/downloads", async (HttpContext ctx, AgentBinary bin, SettingsService s) => new
@@ -191,6 +203,8 @@ public static partial class AgentEndpoints
                 x64Legacy = bin.UnixPathFor(Platforms.Mac, MacCompat.LegacyArch) is not null },
             macApp = new { arm64 = bin.MacDmgPathFor("arm64") is not null, x64 = bin.MacDmgPathFor("x64") is not null,
                 x64Legacy = bin.MacDmgPathFor(MacCompat.LegacyArch) is not null },
+            desktop = new { windows = bin.DesktopPathFor(Platforms.Windows, null) is not null, linuxX64 = bin.DesktopPathFor(Platforms.Linux, "x64") is not null,
+                linuxArm64 = bin.DesktopPathFor(Platforms.Linux, "arm64") is not null },
         });
 
         app.MapPost("/api/agent/enroll", async (EnrollRequest r, AppDb db, SettingsService s, EnrollmentService enroll, ProvisionService prov, DeployService deploy,

@@ -308,19 +308,19 @@ public class MacGuiTests
     // ---------------------------------------------------------------- CI: menuen kommer med i pakken
 
     [Fact]
-    public void ReleaseChecksTheMenuAppWithApplesToolsAndPacksTheMenu()
+    public void ReleaseBuildsUnifiedDesktopCrossPlatformAndKeepsMacPackCompatible()
     {
         var wf = Repo(".github/workflows/release-image.yml");
-        Assert.Contains("cp src/Fleetdeck.MacMenu/Info.plist \"$T/Contents/Info.plist\"", wf);
-        Assert.Contains("codesign --verify --deep --strict", wf);
-        Assert.Contains("plutil -lint src/Fleetdeck.MacMenu/Info.plist", wf);
-        Assert.Contains("name: fleetdeckmenu", wf);
-        Assert.Contains("path: src/Fleetdeck.MacMenu/build/", wf);
+        Assert.DoesNotContain("REQUIRE_MAC_MENU", wf);
+        Assert.DoesNotContain("name: fleetdeckmenu", wf);
         var df = Repo("Dockerfile");
-        Assert.Contains("--menu $M/arm64", df);
-        Assert.Contains("--menu $M/x64", df);
-        Assert.Contains("REQUIRE_MAC_MENU", df);
-        // MacPack lægger menuen dér, hvor agenten henter den
+        Assert.Contains("src/Fleetdeck.Desktop/Fleetdeck.Desktop.csproj", df);
+        Assert.Contains("-r win-x64", df);
+        Assert.Contains("-r linux-x64", df);
+        Assert.Contains("-r linux-arm64", df);
+        Assert.Contains("-r osx-arm64", df);
+        Assert.Contains("-r osx-x64", df);
+        // MacPack bevarer bagudkompatibel understøttelse af valgfri --menu
         Assert.Contains("Path.Combine(resourcesDir, \"menu\")", Repo("src/Fleetdeck.MacPack/AppBundle.cs"));
         Assert.EndsWith("/Contents/Resources/menu", MacPaths.BundledMenuDir);
     }

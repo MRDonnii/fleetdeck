@@ -9,8 +9,8 @@
 //   fleetdeck-agent install ... --service                   (fra setup) kopiér til /opt/fleetdeck og opret tjenesten (systemd, OpenRC, runit eller SysV)
 //   fleetdeck-agent install ... --menubar <Fleetdeck.app>   (macOS, fra Fleetdeck.app) vis appen i menulinjen ved login
 //   fleetdeck-agent install ... --no-app                    (macOS, install.sh med WS_NO_APP=1) kun agenten – huskes, så appen ikke lægges på senere
-//   fleetdeck-agent tray-cmd <base64>                       (macOS, root) administrator-ordre fra menulinjen (pause, udvidelse)
-//   fleetdeck-agent uninstall                               (macOS, root) fjern agenten, tjenesten og konfigurationen
+//   fleetdeck-agent tray-cmd <base64>                       (macOS/Linux, root) administrator-ordre fra ikonet (pause, udvidelse, USB/IP)
+//   fleetdeck-agent uninstall                               (macOS/Linux, root) fjern agenten, tjenesten og konfigurationen
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -330,92 +330,102 @@ namespace Fleetdeck.Agent.Unix
             Log.Info($"Fleetdeck Linux-agent {_version} starter (server {cfg.Server})");
             CleanupOld();
             LowPriority();
-            if (Unraid.Is) Unraid.EnsureScripts();   // start-scripts på USB-stikket følger med agentens version
-            MacTray.Start(cfg, _version);   // macOS: status til Fleetdeck.app i menulinjen (også mens den venter på tilmelding)
-            // macOS "Hold vågen på strøm": afstem først (sidst kendte indstilling, batteri = dvale), også før serveren kan nås
-            KeepAwakeMac.Start(() => { if (_wake.CurrentCount == 0) _wake.Release(); }, stop.Token);
-            if (cfg.Token.Length == 0) MacTray.Failed("Venter på at kunne tilmelde sig serveren");
-            // macOS: ikonet i menulinjen kører hos brugeren, og opsætningsvinduet kommer frem, hvis Mac'en ikke kan tilmelde sig selv
-            _ = MacMenuBar.Loop(cfg, stop.Token);
-            await EnsureEnrolled(cfg, stop.Token);
-            var api = new Api(http, cfg);
-            await PinSigningKey(api, cfg, stop.Token);
-            var jobs = new JobRunner(api, cfg);
-            // "Genstart nu"/"Sluk nu" fra skærmen: Fleetdeck får besked (jobbets output og revisionsloggen), før maskinen går ned
-            Power.Report = async mode =>
+            try
             {
-                using var cts = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
-                cts.CancelAfter(TimeSpan.FromSeconds(8));
-                try { await api.Post("/api/agent/action", new AgentActionRequest { Action = "power_now", Id = mode }, cts.Token); }
-                catch (Exception e) when (e is HttpRequestException or IOException or OperationCanceledException) { Log.Warn($"Kunne ikke melde {PlannedPower.NowLabel(mode)}: {e.Message}"); }
-            };
-            _ = MacTray.CommandLoop(api, cfg, () => { if (_wake.CurrentCount == 0) _wake.Release(); }, stop.Token);
-            Drives.Start(api, () => jobs.SendHealth(stop.Token), stop.Token);   // netværksdrev: vagt hvert minut + fundne drev til serveren
-            if (!Unraid.Is)   // iPad via USB: vagten kigger kun efter iPads, når udvidelsen er installeret
-                _ = Task.Run(() => new UsbIpadWatcher((r, ct) => api.Post("/api/agent/usb-ipads", r, ct), Log.Info).Run(stop.Token));
-            _ = ConnectHub(cfg, stop.Token);
-            // BIOS-opdatering: meld resultatet efter genstarten (og meldinger, serveren ikke fik)
-            if (!Mac.Is) _ = BiosUpdateJob.ResumeLoop(BiosUpdates.Updater, api.BiosUpdateIo, BiosUpdates.Store, Log.Info, stop.Token);
-            // ESP Flasher på denne maskine: http://localhost:<port> er en sikker side for Chrome og Edge – uden certifikat (se LocalWeb)
-            if (!Unraid.Is)
-                _ = Task.Run(() => LocalWeb.Run(LocalWeb.ResolvePort(cfg.LocalWebPort), () => cfg.Server, Log.Info, MacTray.LocalUrl, stop.Token,
-                    (path, q, ct) => BiosUsbAgent.Local(api, path, q, ct)));   // /_fd/: USB-stik med BIOS-opdateringen (Linux og Mac)
-            var poll = 30;
-            while (!stop.IsCancellationRequested)
-            {
-                try
+                if (Unraid.Is) Unraid.EnsureScripts();   // start-scripts på USB-stikket følger med agentens version
+                MacTray.Start(cfg, _version);   // status til Fleetdeck.app / Fleetdeck-desktop (også mens den venter på tilmelding)
+                // "Hold vågen på strøm": afstem først (sidst kendte indstilling, batteri = dvale), også før serveren kan nås
+                KeepAwakeMac.Start(() => { if (_wake.CurrentCount == 0) _wake.Release(); }, stop.Token);
+                KeepAwakeLinux.Start(() => { if (_wake.CurrentCount == 0) _wake.Release(); }, stop.Token);
+                if (cfg.Token.Length == 0) MacTray.Failed("Venter på at kunne tilmelde sig serveren");
+                // macOS: ikonet i menulinjen kører hos brugeren, og opsætningsvinduet kommer frem, hvis Mac'en ikke kan tilmelde sig selv
+                _ = MacMenuBar.Loop(cfg, stop.Token);
+                await EnsureEnrolled(cfg, stop.Token);
+                var api = new Api(http, cfg);
+                await PinSigningKey(api, cfg, stop.Token);
+                var jobs = new JobRunner(api, cfg);
+                // "Genstart nu"/"Sluk nu" fra skærmen: Fleetdeck får besked (jobbets output og revisionsloggen), før maskinen går ned
+                Power.Report = async mode =>
                 {
-                    var nonce = CommandSigning.NewNonce();
-                    var r = await api.Post<CheckinResponse>("/api/agent/checkin",
-                        new CheckinRequest { AgentVersion = _version, Arch = Arch, Facts = Collect.Live(), Nonce = nonce, Trust = TrustSetup.Report(cfg, _trustError),
-                            KeepAwake = KeepAwakeMac.Outgoing(), Caps = [TerminalPolicy.Capability, LiveLogPolicy.Capability], ShareHash = _share.Hash }, stop.Token);
-                    _tlsFailures = 0;
-                    // signerede jobs: med pinnet nøgle bruges kun det signerede indhold (se docs/sikkerhed-agent.md)
-                    var gate = CommandGate.Apply(r, cfg, CommandSigning.TokenId(cfg.Token), nonce, DateTime.UtcNow);
-                    _share.Apply(r);   // delingens login sendes kun, når det er nyt eller ændret
-                    if (gate.ConfigChanged) { cfg.Save(); Log.Info($"Serverens jobnøgle er pinnet ({AgentSigning.Fingerprint(cfg.JobKey!)}). Usignerede jobs afvises herefter."); }
-                    if (gate.Error != _trustError)
-                    {
-                        if (gate.Error is { } te) Log.Warn(te); else Log.Info("Signerede svar fra serveren godkendes igen");
-                        _trustError = gate.Error;
-                    }
-                    poll = Math.Max(10, r.PollSeconds);
-                    KeepAwakeMac.FromServer(r.KeepAwake);   // afvist/usigneret svar: null = behold den sidst kendte
-                    await MacTray.Checked(api, cfg, r, gate.Error, stop.Token);
-                    if (r.AgentVersion.Length > 0 && r.AgentVersion != _version && await UpdateSelf(api, cfg, r.AgentVersion, gate.AgentSha256, stop.Token)) return Restart();
-                    if (await MoveServer(cfg, r.ServerUrl, gate.Pinned ? gate.TlsPin : null, stop.Token)) return Restart();
-                    if (gate.Trusted)
-                    {
-                        Drives.Want(r, () => jobs.SendHealth(stop.Token));   // netværksdrev: i baggrunden, når listen er ændret
-                        Keeper.Tick(r.KeepRunning);   // "Hold kørende": start stoppede tjenester igen med det samme
-                        Printers.Want(r.Printers, r.HealthDue, () => jobs.SendHealth(stop.Token));   // printere: læg på og hold på (i baggrunden)
-                        Printers.Scout(r.PrinterSearchAt, () => jobs.SendHealth(stop.Token), stop.Token);   // find printere på netværket, når Fleetdeck søger
-                        TerminalAgent.Start(gate.Terminals, cfg.Server, cfg.Token, Net.Handler, (c, rw) => UnixPty.Start(c, rw, Environment.ProcessPath!), Log.Info, stop.Token);
-                        LiveLogAgent.Start(gate.LiveLogs, cfg.Server, cfg.Token, Net.Handler, SysLogUnix.Live, Log.Info, stop.Token);   // live-log til siden (kun læsning)
-                        await HelpdeskUnix.Deliver(api, r.Helpdesk, stop.Token);   // Beskeder: svarvindue (Mac: Fleetdeck.app, Linux: yad/zenity/kdialog)
-                    }
-                    await MacAppSync.Tick(api, cfg, stop.Token);   // macOS: Fleetdeck.app lægges på, hvis den mangler, og følger agentens version (disk-imaget er signeret)
-                    CheckLoop.Start(r.Checks, res => api.Post("/api/agent/checks", res, stop.Token), msg => Console.Error.WriteLine(msg));   // overvågning herfra
-                    await jobs.FlushResults(stop.Token);   // jobresultater, der ikke nåede frem sidst
-                    if (r.InventoryDue) await jobs.SendInventory(stop.Token);
-                    else if (r.HealthDue) await jobs.SendHealth(stop.Token);
-                    if (cfg.PausedUntil > DateTime.UtcNow && r.Jobs.Count > 0)
-                    {
-                        Log.Info($"Sat på pause fra menulinjen indtil {cfg.PausedUntil.Value.ToLocalTime():HH:mm} – {r.Jobs.Count} job(s) venter");
-                        r.Jobs.Clear();
-                    }
-                    foreach (var j in r.Jobs)
-                        if (!await jobs.Run(j, stop.Token)) return 0;   // false = agenten skal stoppe (fjernet)
-                }
-                catch (Exception e) when (!stop.Token.IsCancellationRequested)
+                    using var cts = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+                    cts.CancelAfter(TimeSpan.FromSeconds(8));
+                    try { await api.Post("/api/agent/action", new AgentActionRequest { Action = "power_now", Id = mode }, cts.Token); }
+                    catch (Exception e) when (e is HttpRequestException or IOException or OperationCanceledException) { Log.Warn($"Kunne ikke melde {PlannedPower.NowLabel(mode)}: {e.Message}"); }
+                };
+                _ = MacTray.CommandLoop(api, cfg, () => { if (_wake.CurrentCount == 0) _wake.Release(); }, stop.Token);
+                Drives.Start(api, () => jobs.SendHealth(stop.Token), stop.Token);   // netværksdrev: vagt hvert minut + fundne drev til serveren
+                if (!Unraid.Is)   // iPad via USB: vagten kigger kun efter iPads, når udvidelsen er installeret
+                    _ = Task.Run(() => new UsbIpadWatcher(async (r, ct) => { MacTray.UpdateIpads(r); await api.Post("/api/agent/usb-ipads", r, ct); }, Log.Info).Run(stop.Token));
+                _ = ConnectHub(cfg, stop.Token);
+                // BIOS-opdatering: meld resultatet efter genstarten (og meldinger, serveren ikke fik)
+                if (!Mac.Is) _ = BiosUpdateJob.ResumeLoop(BiosUpdates.Updater, api.BiosUpdateIo, BiosUpdates.Store, Log.Info, stop.Token);
+                // ESP Flasher på denne maskine: http://localhost:<port> er en sikker side for Chrome og Edge – uden certifikat (se LocalWeb)
+                if (!Unraid.Is)
+                    _ = Task.Run(() => LocalWeb.Run(LocalWeb.ResolvePort(cfg.LocalWebPort), () => cfg.Server, Log.Info, MacTray.LocalUrl, stop.Token,
+                        (path, q, ct) => BiosUsbAgent.Local(api, path, q, ct)));   // /_fd/: USB-stik med BIOS-opdateringen (Linux og Mac)
+                var poll = 30;
+                while (!stop.IsCancellationRequested)
                 {
-                    Log.Warn($"Check-in fejlede: {e.Message}"); MacTray.Failed($"Check-in fejlede: {e.Message}");
-                    // https-certifikatet passer ikke længere (fx skiftet på serveren): tilbage til den forrige adresse, hvis den beviser at være samme server
-                    if (IsTlsFailure(e) && ++_tlsFailures >= 20 && await FallBack(cfg, stop.Token)) return Restart();
+                    try
+                    {
+                        var nonce = CommandSigning.NewNonce();
+                        var r = await api.Post<CheckinResponse>("/api/agent/checkin",
+                            new CheckinRequest { AgentVersion = _version, Arch = Arch, Facts = Collect.Live(), Nonce = nonce, Trust = TrustSetup.Report(cfg, _trustError),
+                                KeepAwake = Mac.Is ? KeepAwakeMac.Outgoing() : KeepAwakeLinux.Outgoing(), Caps = [TerminalPolicy.Capability, LiveLogPolicy.Capability], ShareHash = _share.Hash }, stop.Token);
+                        _tlsFailures = 0;
+                        // signerede jobs: med pinnet nøgle bruges kun det signerede indhold (se docs/sikkerhed-agent.md)
+                        var gate = CommandGate.Apply(r, cfg, CommandSigning.TokenId(cfg.Token), nonce, DateTime.UtcNow);
+                        _share.Apply(r);   // delingens login sendes kun, når det er nyt eller ændret
+                        if (gate.ConfigChanged) { cfg.Save(); Log.Info($"Serverens jobnøgle er pinnet ({AgentSigning.Fingerprint(cfg.JobKey!)}). Usignerede jobs afvises herefter."); }
+                        if (gate.Error != _trustError)
+                        {
+                            if (gate.Error is { } te) Log.Warn(te); else Log.Info("Signerede svar fra serveren godkendes igen");
+                            _trustError = gate.Error;
+                        }
+                        poll = Math.Max(10, r.PollSeconds);
+                        if (Mac.Is) KeepAwakeMac.FromServer(r.KeepAwake);   // afvist/usigneret svar: null = behold den sidst kendte
+                        else KeepAwakeLinux.FromServer(r.KeepAwake);
+                        await MacTray.Checked(api, cfg, r, gate.Error, stop.Token);
+                        if (r.AgentVersion.Length > 0 && r.AgentVersion != _version && await UpdateSelf(api, cfg, r.AgentVersion, gate.AgentSha256, stop.Token)) return Restart();
+                        if (await MoveServer(cfg, r.ServerUrl, gate.Pinned ? gate.TlsPin : null, stop.Token)) return Restart();
+                        if (gate.Trusted)
+                        {
+                            Drives.Want(r, () => jobs.SendHealth(stop.Token));   // netværksdrev: i baggrunden, når listen er ændret
+                            Keeper.Tick(r.KeepRunning);   // "Hold kørende": start stoppede tjenester igen med det samme
+                            Printers.Want(r.Printers, r.HealthDue, () => jobs.SendHealth(stop.Token));   // printere: læg på og hold på (i baggrunden)
+                            Printers.Scout(r.PrinterSearchAt, () => jobs.SendHealth(stop.Token), stop.Token);   // find printere på netværket, når Fleetdeck søger
+                            TerminalAgent.Start(gate.Terminals, cfg.Server, cfg.Token, Net.Handler, (c, rw) => UnixPty.Start(c, rw, Environment.ProcessPath!), Log.Info, stop.Token);
+                            LiveLogAgent.Start(gate.LiveLogs, cfg.Server, cfg.Token, Net.Handler, SysLogUnix.Live, Log.Info, stop.Token);   // live-log til siden (kun læsning)
+                            await HelpdeskUnix.Deliver(api, r.Helpdesk, stop.Token);   // Beskeder: svarvindue (Mac: Fleetdeck.app, Linux: yad/zenity/kdialog)
+                        }
+                        await MacAppSync.Tick(api, cfg, stop.Token);   // macOS: Fleetdeck.app lægges på, hvis den mangler, og følger agentens version (disk-imaget er signeret)
+                        await LinuxDesktopSync.Tick(api, cfg, Arch, stop.Token);   // Linux-skrivebord: fleetdeck-desktop hentes og holdes opdateret (signeret)
+                        CheckLoop.Start(r.Checks, res => api.Post("/api/agent/checks", res, stop.Token), msg => Console.Error.WriteLine(msg));   // overvågning herfra
+                        await jobs.FlushResults(stop.Token);   // jobresultater, der ikke nåede frem sidst
+                        if (r.InventoryDue) await jobs.SendInventory(stop.Token);
+                        else if (r.HealthDue) await jobs.SendHealth(stop.Token);
+                        if (cfg.PausedUntil > DateTime.UtcNow && r.Jobs.Count > 0)
+                        {
+                            Log.Info($"Sat på pause fra menulinjen indtil {cfg.PausedUntil.Value.ToLocalTime():HH:mm} – {r.Jobs.Count} job(s) venter");
+                            r.Jobs.Clear();
+                        }
+                        foreach (var j in r.Jobs)
+                            if (!await jobs.Run(j, stop.Token)) return 0;   // false = agenten skal stoppe (fjernet)
+                    }
+                    catch (Exception e) when (!stop.Token.IsCancellationRequested)
+                    {
+                        Log.Warn($"Check-in fejlede: {e.Message}"); MacTray.Failed($"Check-in fejlede: {e.Message}");
+                        // https-certifikatet passer ikke længere (fx skiftet på serveren): tilbage til den forrige adresse, hvis den beviser at være samme server
+                        if (IsTlsFailure(e) && ++_tlsFailures >= 20 && await FallBack(cfg, stop.Token)) return Restart();
+                    }
+                    try { await _wake.WaitAsync(TimeSpan.FromSeconds(poll), stop.Token); } catch (OperationCanceledException) { }
                 }
-                try { await _wake.WaitAsync(TimeSpan.FromSeconds(poll), stop.Token); } catch (OperationCanceledException) { }
+                return 0;
             }
-            return 0;
+            finally
+            {
+                KeepAwakeLinux.Dispose();
+            }
         }
 
         private string? _trustError;

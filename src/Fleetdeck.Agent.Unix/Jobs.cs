@@ -40,6 +40,8 @@ public sealed class JobRunner(Api api, AgentConfig cfg)
         h.NetPrintersAt = Printers.NetAt;
         try { h.SpareDisks = await Task.Run(SpareCardAgent.Candidates, ct); }   // Raspberry Pi: USB-diske til reservekort
         catch (Exception e) when (e is not OperationCanceledException) { Log.Warn($"Reservekort: {e.Message}"); }
+        try { h.UsbIp = await Task.Run(UsbIpLinux.Collect, ct); }
+        catch (Exception e) when (e is not OperationCanceledException) { Log.Warn($"USB/IP: {e.Message}"); }
         // fejlloggen: højst hvert 10. minut (Mac: 30.), fra hvor serveren sidst fik den
         var logAt = DateTime.UtcNow;
         if (SysLogUnix.Schedule.Due(logAt))
@@ -95,6 +97,7 @@ public sealed class JobRunner(Api api, AgentConfig cfg)
             else if (j.Type is JobTypes.UsbDisks or JobTypes.BiosUsbWrite)   // USB-stik med BIOS-opdateringen: kun det stik, der er bekræftet her
                 res = await BiosUsbAgent.Run(api, j, job.Token);   // Linux (lsblk) og Mac (diskutil)
             else if (j.Type == JobTypes.SpareCard) res = await SpareCardAgent.Run(api, j, job.Token);   // Raspberry Pi: natlig kopi til reservekortet
+            else if (j.Type == JobTypes.UsbIp) res = await Task.Run(() => UsbIpLinux.RunAction(j.Params.Action ?? "", j.Params.BusId, j.Params.Host, j.Params.UsbPort, job.Token), job.Token);
             else (res, stopAfter) = await Task.Run(() => Execute(j, ct), ct);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { res = new JobResult { Status = JobStatus.Cancelled, Output = "Annulleret fra Fleetdeck." }; }
@@ -108,8 +111,13 @@ public sealed class JobRunner(Api api, AgentConfig cfg)
         if ((j.Type is JobTypes.Install or JobTypes.Uninstall or JobTypes.RemoveApp or JobTypes.Upgrade or JobTypes.WindowsUpdate or JobTypes.UpdateRound or JobTypes.Inventory
              || extension && j.Type == JobTypes.Script) && res.Status is JobStatus.Success or JobStatus.Partial)
             await SendInventory(ct);
+        if (j.Type == JobTypes.UsbIp)
+        {
+            MacTray.RefreshUsbDevices(res.Status == JobStatus.Success ? null : res.Output.Trim());
+            MacTray.Write();
+        }
         if (extension) MacTray.ExtensionsChanged();
-        else if (j.Type == JobTypes.Health) await SendHealth(ct);
+        else if (j.Type is JobTypes.Health or JobTypes.UsbIp) await SendHealth(ct);
         // nyinstalleret program (fx fjernskrivebord): send helbred med det samme, så det bliver sat op og vist
         if (j.Type is JobTypes.Install or JobTypes.Script && res.Status == JobStatus.Success && j.Type != JobTypes.Health)
             try { await SendHealth(ct); } catch (HttpRequestException e) { Log.Warn($"Helbred: {e.Message}"); }

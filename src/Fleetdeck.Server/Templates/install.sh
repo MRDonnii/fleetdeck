@@ -138,6 +138,86 @@ if ! { ldconfig -p 2>/dev/null || ls /lib /usr/lib /lib64 /usr/lib64 2>/dev/null
   { command -v eopkg && eopkg it -y libgcc libstdc++; } >/dev/null 2>&1 || true
 fi
 
+linux_desktop_setup() {
+  if [ -d /etc/udev/rules.d ]; then
+    cat > /etc/udev/rules.d/99-fleetdeck-esp.rules <<'UDEV'
+# Fleetdeck: seriel/JTAG-adgang til ESP- og udviklingsboards uden root
+# Silicon Labs CP210x
+SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", MODE="0660", GROUP="dialout", TAG+="uaccess"
+# WCH CH340/CH343
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", MODE="0660", GROUP="dialout", TAG+="uaccess"
+# FTDI USB-UART
+SUBSYSTEM=="tty", ATTRS{idVendor}=="0403", MODE="0660", GROUP="dialout", TAG+="uaccess"
+# Espressif USB-JTAG/CDC
+SUBSYSTEM=="tty", ATTRS{idVendor}=="303a", MODE="0660", GROUP="dialout", TAG+="uaccess"
+# Adafruit
+SUBSYSTEM=="tty", ATTRS{idVendor}=="239a", MODE="0660", GROUP="dialout", TAG+="uaccess"
+# Raspberry Pi RP2040
+SUBSYSTEM=="tty", ATTRS{idVendor}=="2e8a", MODE="0660", GROUP="dialout", TAG+="uaccess"
+# Espressif indbygget USB-JTAG/CDC
+SUBSYSTEM=="usb", ATTRS{idVendor}=="303a", MODE="0660", GROUP="dialout", TAG+="uaccess"
+UDEV
+    chmod 644 /etc/udev/rules.d/99-fleetdeck-esp.rules
+    if command -v udevadm >/dev/null 2>&1; then
+      udevadm control --reload-rules 2>/dev/null || true
+      udevadm trigger 2>/dev/null || true
+    fi
+  fi
+  if [ -d /usr/share/polkit-1/actions ]; then
+    cat > /usr/share/polkit-1/actions/dk.fleetdeck.agent.policy <<'POLKIT'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Fleetdeck</vendor>
+  <vendor_url>https://fleetdeck.dk</vendor_url>
+  <action id="dk.fleetdeck.agent.tray-cmd">
+    <description>Kør Fleetdeck-administratorhandling</description>
+    <message>Godkendelse kræves for at udføre en Fleetdeck-administratorhandling på denne maskine.</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/opt/fleetdeck/fleetdeck-agent</annotate>
+  </action>
+</policyconfig>
+POLKIT
+    chmod 644 /usr/share/polkit-1/actions/dk.fleetdeck.agent.policy
+  fi
+  if { [ -d /usr/share/xsessions ] || [ -d /usr/share/wayland-sessions ]; } && { [ "$ARCH" = "x64" ] || [ "$ARCH" = "arm64" ]; }; then
+    if curl -fsSL ${TLS[@]+"${TLS[@]}"} "$SERVER/api/agent/download?platform=linux&arch=$ARCH&kind=desktop" -o "$DIR/fleetdeck-desktop.new" 2>/dev/null; then
+      chmod 755 "$DIR/fleetdeck-desktop.new"
+      mv -f "$DIR/fleetdeck-desktop.new" "$DIR/fleetdeck-desktop"
+    else
+      rm -f "$DIR/fleetdeck-desktop.new"
+    fi
+  fi
+  if [ -x "$DIR/fleetdeck-desktop" ]; then
+    mkdir -p /usr/share/applications /etc/xdg/autostart
+    cat > /usr/share/applications/fleetdeck.desktop <<'DESKTOP'
+[Desktop Entry]
+Type=Application
+Name=Fleetdeck
+Comment=Fleetdeck-status, enheder og beskeder
+Exec=/opt/fleetdeck/fleetdeck-desktop
+Terminal=false
+Categories=System;Utility;
+StartupNotify=true
+DESKTOP
+    chmod 644 /usr/share/applications/fleetdeck.desktop
+    cat > /etc/xdg/autostart/fleetdeck-desktop.desktop <<'AUTOSTART'
+[Desktop Entry]
+Type=Application
+Name=Fleetdeck
+Comment=Fleetdeck i proceslinjen
+Exec=/opt/fleetdeck/fleetdeck-desktop --tray
+Terminal=false
+X-GNOME-Autostart-enabled=true
+AUTOSTART
+    chmod 644 /etc/xdg/autostart/fleetdeck-desktop.desktop
+  fi
+}
+
 # Uden systemd (Alpine, Gentoo, Void, Artix, Devuan, MX …): agenten opretter selv tjenesten for OpenRC, runit eller SysV-init
 if ! command -v systemctl >/dev/null; then
   echo "Fleetdeck: henter agenten fra $SERVER"
@@ -145,6 +225,7 @@ if ! command -v systemctl >/dev/null; then
   curl -fsSL ${TLS[@]+"${TLS[@]}"} "$SERVER/api/agent/download?platform=linux&arch=$ARCH" -o "$DIR/fleetdeck-agent.new"
   chmod 755 "$DIR/fleetdeck-agent.new"
   mv -f "$DIR/fleetdeck-agent.new" "$DIR/fleetdeck-agent"
+  linux_desktop_setup
   pick_profile pick_profile_srv; auth
   exec "$DIR/fleetdeck-agent" install --server "$SERVER" "${AUTH[@]}" ${PINARG[@]+"${PINARG[@]}"} --service ${WS_NAME:+--name "$WS_NAME"} ${WS_PROVISION:+--provision}
 fi
@@ -161,6 +242,7 @@ pick_profile pick_profile_srv; auth
 # fejler det (fx afvist anmodning eller allerede tilmeldt), er den gamle konfiguration urørt: start den tidligere tjeneste igen
 "$DIR/fleetdeck-agent" install --server "$SERVER" "${AUTH[@]}" ${PINARG[@]+"${PINARG[@]}"} ${WS_NAME:+--name "$WS_NAME"} ${WS_PROVISION:+--provision} \
   || { rc=$?; [ -f "$UNIT" ] && systemctl start fleetdeck-agent 2>/dev/null; exit $rc; }
+linux_desktop_setup
 
 cat > "$UNIT" <<'EOF'
 [Unit]

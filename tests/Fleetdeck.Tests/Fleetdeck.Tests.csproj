@@ -18,6 +18,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Fleetdeck.Server\Fleetdeck.Server.csproj" />
     <ProjectReference Include="..\..\src\Fleetdeck.Agent.Windows\Fleetdeck.Agent.Windows.csproj" />
+    <ProjectReference Include="..\..\src\Fleetdeck.Desktop\Fleetdeck.Desktop.csproj" />
     <ProjectReference Include="..\..\src\Fleetdeck.MacPack\Fleetdeck.MacPack.csproj" />
   </ItemGroup>
   <ItemGroup>
